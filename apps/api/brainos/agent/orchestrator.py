@@ -18,6 +18,7 @@ from decimal import Decimal
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
+import anthropic
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -88,6 +89,24 @@ def build_answer(content: list[dict[str, Any]], titles: dict[str, str]) -> Answe
         segments.append({"text": block.get("text", ""), "sources": markers})
     text = "".join(s["text"] for s in segments).strip()
     return Answer(text=text, segments=segments, sources=list(sources.values()))
+
+
+GENERIC_ERROR = "The assistant hit an error. Please try again."
+
+
+def user_facing_error(exc: BaseException) -> str:
+    """A safe, actionable message for the person chatting. Details stay in the run log."""
+    if isinstance(exc, anthropic.AuthenticationError | anthropic.PermissionDeniedError):
+        return "The model API rejected the credentials. Check ANTHROPIC_API_KEY in .env."
+    if "Could not resolve authentication" in str(exc):
+        return "No model credentials are set. Add ANTHROPIC_API_KEY to .env and restart the API."
+    if isinstance(exc, anthropic.RateLimitError):
+        return "The model API is rate limiting requests. Try again in a minute."
+    if isinstance(exc, anthropic.APIConnectionError):
+        return "Couldn't reach the model API. Check the network and try again."
+    if isinstance(exc, anthropic.NotFoundError):
+        return "The model API doesn't recognise AGENT_MODEL. Check the model name in .env."
+    return GENERIC_ERROR
 
 
 def _redact_json(value: Any) -> Any:
@@ -346,7 +365,7 @@ class Orchestrator:
                 await session.commit()
             yield AgentEvent(
                 "error",
-                {"run_id": str(run.id), "message": "The assistant hit an error. Please try again."},
+                {"run_id": str(run.id), "message": user_facing_error(exc)},
             )
 
     def _finish(self, run: AgentRun, totals: Usage, cost: Decimal, started: float) -> None:

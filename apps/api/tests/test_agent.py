@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
+import anthropic
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -353,3 +354,18 @@ async def test_refusal_gets_a_plain_message(
     orch = make_orchestrator(settings, write_deps, FakeChatModel([refuse]))
     events = await collect(orch.run(session, user_id=user.id, question="?", now=NOW))
     assert events[-1].data["answer"] == "I can't help with that request."
+
+
+def test_user_facing_errors_are_actionable_and_safe() -> None:
+    import httpx2
+
+    from brainos.agent.orchestrator import GENERIC_ERROR, user_facing_error
+
+    missing = TypeError('"Could not resolve authentication method. Expected one of api_key"')
+    assert "ANTHROPIC_API_KEY" in user_facing_error(missing)
+    request = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    response = httpx2.Response(401, request=request)
+    auth = anthropic.AuthenticationError("bad key sk-ant-xyz", response=response, body=None)
+    assert "rejected the credentials" in user_facing_error(auth)
+    assert "sk-ant" not in user_facing_error(auth)
+    assert user_facing_error(ValueError("internal detail")) == GENERIC_ERROR
