@@ -11,7 +11,7 @@ import hashlib
 import re
 import unicodedata
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
 from typing import Any
@@ -23,6 +23,7 @@ from brainos.config import Settings
 from brainos.db.enums import EditedBy, ItemStatus, SourceKind
 from brainos.db.models import Chunk, Item, Note, NoteLink, NoteRevision, Source, User
 from brainos.ingest.chunking import chunk_markdown
+from brainos.ingest.enrich import ClaudeEnricher, Enricher, NoEnricher
 from brainos.ingest.markdown import ParsedNote, clean_text, parse_markdown
 from brainos.ingest.summarise import ClaudeSummariser, ExtractiveSummariser, Summariser
 from brainos.logs import redact
@@ -31,20 +32,27 @@ from brainos.memory.embeddings import Embedder, embedding_text, get_embedder
 
 @dataclass(frozen=True)
 class WriteDeps:
-    embedder: Embedder
+    embedder: Embedder | None  # None: no vectors (the default, ADR 0006)
     summariser: Summariser
+    enricher: Enricher = field(default_factory=NoEnricher)
     chunk_max_tokens: int = 350
 
 
 def build_write_deps(settings: Settings) -> WriteDeps:
     summariser: Summariser = ExtractiveSummariser()
-    if settings.summarise_on_ingest and settings.fast_model:
+    enricher: Enricher = NoEnricher()
+    if settings.fast_model and (settings.summarise_on_ingest or settings.enrich_on_ingest):
         from brainos.agent.llm_client import anthropic_client
 
-        summariser = ClaudeSummariser(anthropic_client(settings), settings.fast_model)
+        client = anthropic_client(settings)
+        if settings.summarise_on_ingest:
+            summariser = ClaudeSummariser(client, settings.fast_model)
+        if settings.enrich_on_ingest:
+            enricher = ClaudeEnricher(client, settings.fast_model)
     return WriteDeps(
         embedder=get_embedder(settings),
         summariser=summariser,
+        enricher=enricher,
         chunk_max_tokens=settings.chunk_max_tokens,
     )
 
@@ -160,7 +168,12 @@ async def _replace_chunks(session: AsyncSession, note: Note, deps: WriteDeps) ->
     drafts = chunk_markdown(note.title, note.body, max_tokens=deps.chunk_max_tokens)
     if not drafts:
         return 0
-    vectors = await deps.embedder.embed([embedding_text(d.context, d.content) for d in drafts])
+    enrichment = await deps.enricher.enrich(note.title, note.body, drafts)
+    vectors: list[list[float] | None] = [None] * len(drafts)
+    if deps.embedder is not None:
+        vectors = list(
+            await deps.embedder.embed([embedding_text(d.context, d.content) for d in drafts])
+        )
     session.add_all(
         Chunk(
             user_id=note.user_id,
@@ -168,9 +181,10 @@ async def _replace_chunks(session: AsyncSession, note: Note, deps: WriteDeps) ->
             ordinal=d.ordinal,
             context=d.context,
             content=d.content,
+            enrichment=enrichment.get(d.ordinal, ""),
             token_count=d.token_count,
             embedding=vector,
-            embedding_model=deps.embedder.model,
+            embedding_model=deps.embedder.model if deps.embedder is not None else None,
         )
         for d, vector in zip(drafts, vectors, strict=True)
     )

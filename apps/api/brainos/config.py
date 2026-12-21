@@ -53,11 +53,10 @@ class Settings(BaseSettings):
     fast_model: str | None = None
     agent_effort: Effort = "medium"
 
-    # Embeddings
-    embedding_provider: Literal["openai", "fake"] = "openai"
-    embedding_model: str = "text-embedding-3-small"
-    embedding_dimensions: int = Field(default=1536, gt=0)
-    openai_api_key: SecretStr | None = None
+    # Embeddings: off by default (Anthropic-only stack, ADR 0006). Keyword search is made
+    # semantic by Claude enrichment instead. "fake" is a deterministic test embedder.
+    embedding_provider: Literal["none", "fake"] = "none"
+    embedding_dimensions: int = Field(default=1536, gt=0)  # size of the (unused) vector column
 
     # Agent
     agent_max_iterations: int = Field(default=8, gt=0)
@@ -67,6 +66,8 @@ class Settings(BaseSettings):
 
     # Ingestion
     summarise_on_ingest: bool = True
+    # Claude (FAST_MODEL) writes a context line and search terms per chunk for keyword search.
+    enrich_on_ingest: bool = True
     chunk_max_tokens: int = Field(default=350, gt=50)
 
     # Retrieval. All weights live here so evals can sweep them.
@@ -78,6 +79,9 @@ class Settings(BaseSettings):
     search_recency_half_life_days: float = Field(default=180.0, gt=0)
     search_entity_boost: float = 0.2
     search_max_chunks_per_note: int = Field(default=2, gt=0)
+    # ts_rank_cd weights for tsvector labels {D, C, B, A}: A = title/heading trail,
+    # B = chunk text, C = Claude enrichment (context line + search terms).
+    search_fts_weights: tuple[float, float, float, float] = (0.1, 0.2, 0.4, 1.0)
     search_rerank: bool = False
 
     # Evals use their own database, wiped on every run.
@@ -120,7 +124,6 @@ class Settings(BaseSettings):
         """Every configured secret, for log redaction."""
         secrets = [
             self.anthropic_api_key,
-            self.openai_api_key,
             self.web_password_hash,
             self.session_secret,
             self.telegram_bot_token,

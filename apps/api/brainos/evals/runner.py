@@ -89,7 +89,7 @@ async def run_retrieval(
     session: AsyncSession,
     user_id: uuid.UUID,
     questions: list[Question],
-    embedder: Embedder,
+    embedder: Embedder | None,
     config: SearchConfig,
 ) -> list[RetrievalResult]:
     paths = await note_paths(session, user_id)
@@ -340,6 +340,7 @@ def format_report(
         header += f"{'cite P':>8}{'cite R':>8}{'facts':>7}{'grounded':>10}{'pass':>6}"
     lines = [
         f"Eval run {meta['started_at']}  embedder={meta['embedder']}  "
+        f"enrichment={meta.get('enrichment', '-')}  "
         f"prompt={meta.get('prompt', '-')}  model={meta.get('model', '-')}",
         "",
         header,
@@ -392,6 +393,7 @@ async def run_eval(
     *,
     answers: bool,
     embedder_name: str | None = None,
+    enrich: bool = True,
     only: list[str] | None = None,
 ) -> tuple[str, Path]:
     """Rebuild the eval DB, import the fixture vault, score, print and save. Returns report."""
@@ -401,6 +403,7 @@ async def run_eval(
     from brainos.db.migrate import reset_database
     from brainos.db.models import User
     from brainos.db.session import Database
+    from brainos.ingest.enrich import ClaudeEnricher, Enricher, NoEnricher
     from brainos.ingest.summarise import ExtractiveSummariser
     from brainos.ingest.vault import import_folder
     from brainos.memory.embeddings import get_embedder
@@ -423,9 +426,15 @@ async def run_eval(
     await asyncio.to_thread(reset_database, eval_url)
     db = Database(eval_url)
     embedder = get_embedder(settings)
+    enricher: Enricher = NoEnricher()
+    if enrich:
+        enricher = ClaudeEnricher(
+            anthropic_client(settings), require_model(settings.fast_model, "FAST_MODEL")
+        )
     meta: dict[str, Any] = {
         "started_at": datetime.now(UTC).isoformat(timespec="seconds"),
-        "embedder": embedder.model,
+        "embedder": embedder.model if embedder is not None else "none",
+        "enrichment": f"{settings.fast_model} {load_prompt('enrich').id}" if enrich else "off",
         "search": asdict(SearchConfig.from_settings(settings)),
     }
     try:
@@ -434,7 +443,7 @@ async def run_eval(
             session.add(user)
             await session.commit()
             user_id = user.id
-        deps = WriteDeps(embedder=embedder, summariser=ExtractiveSummariser())
+        deps = WriteDeps(embedder=embedder, summariser=ExtractiveSummariser(), enricher=enricher)
         report = await import_folder(db.sessionmaker, user_id, FIXTURE_VAULT, deps=deps)
         if report.failed:
             raise RuntimeError(f"fixture import failed: {report.failed}")

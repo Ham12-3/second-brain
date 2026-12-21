@@ -1,6 +1,7 @@
 """The read path: hybrid search over note chunks.
 
-1. Vector candidates (pgvector cosine, HNSW) and keyword candidates (Postgres FTS).
+1. Keyword candidates (Postgres FTS over chunk text, headings and Claude enrichment) and,
+   when an embedder is configured, vector candidates (pgvector cosine, HNSW).
 2. Reciprocal rank fusion of the two lists.
 3. Boosts: recency, and notes linked to entities named in the query.
 4. Optional rerank (flag; no reranker implemented yet).
@@ -39,6 +40,7 @@ class SearchConfig:
     entity_boost: float = 0.2
     max_chunks_per_note: int = 2
     rerank: bool = False
+    fts_weights: tuple[float, float, float, float] = (0.1, 0.2, 0.4, 1.0)  # D, C, B, A
 
     @classmethod
     def from_settings(cls, settings: Settings) -> SearchConfig:
@@ -52,6 +54,7 @@ class SearchConfig:
             entity_boost=settings.search_entity_boost,
             max_chunks_per_note=settings.search_max_chunks_per_note,
             rerank=settings.search_rerank,
+            fts_weights=settings.search_fts_weights,
         )
 
     def with_(self, **changes: object) -> SearchConfig:
@@ -82,7 +85,7 @@ class Reranker(Protocol):
 # that match more of the words.
 _KEYWORD_SQL = text(
     """
-    SELECT c.id, ts_rank_cd(c.tsv, q.query, 32) AS rank
+    SELECT c.id, ts_rank_cd(CAST(:weights AS float4[]), c.tsv, q.query, 32) AS rank
     FROM chunks c
     JOIN notes n ON n.id = c.note_id,
     (
@@ -128,9 +131,16 @@ async def _vector_ranks(
 
 
 async def _keyword_ranks(
-    session: AsyncSession, user_id: uuid.UUID, query: str, limit: int
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    query: str,
+    limit: int,
+    weights: tuple[float, float, float, float],
 ) -> dict[uuid.UUID, int]:
-    rows = await session.execute(_KEYWORD_SQL, {"query": query, "user_id": user_id, "limit": limit})
+    rows = await session.execute(
+        _KEYWORD_SQL,
+        {"query": query, "user_id": user_id, "limit": limit, "weights": list(weights)},
+    )
     return {row[0]: rank for rank, row in enumerate(rows, start=1)}
 
 
@@ -159,7 +169,7 @@ async def hybrid_search(
     session: AsyncSession,
     user_id: uuid.UUID,
     query: str,
-    embedder: Embedder,
+    embedder: Embedder | None,
     *,
     limit: int = 8,
     config: SearchConfig | None = None,
@@ -172,9 +182,13 @@ async def hybrid_search(
     if not query:
         return []
 
-    [vector] = await embedder.embed([query])
-    vector_ranks = await _vector_ranks(session, user_id, vector, config.candidates)
-    keyword_ranks = await _keyword_ranks(session, user_id, query, config.candidates)
+    vector_ranks: dict[uuid.UUID, int] = {}
+    if embedder is not None:
+        [vector] = await embedder.embed([query])
+        vector_ranks = await _vector_ranks(session, user_id, vector, config.candidates)
+    keyword_ranks = await _keyword_ranks(
+        session, user_id, query, config.candidates, config.fts_weights
+    )
     candidate_ids = set(vector_ranks) | set(keyword_ranks)
     if not candidate_ids:
         return []

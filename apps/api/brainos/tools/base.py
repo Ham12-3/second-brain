@@ -35,7 +35,7 @@ class ToolContext:
     session: AsyncSession
     user_id: uuid.UUID
     settings: Settings
-    embedder: Embedder
+    embedder: Embedder | None
     run_id: uuid.UUID | None = None
 
 

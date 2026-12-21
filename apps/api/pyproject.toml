@@ -13,7 +13,6 @@ dependencies = [
   "psycopg[binary]>=3.3",
   "pgvector>=0.5",
   "anthropic>=2.23",
-  "openai>=3.74",
   "procrastinate>=3.12",
   "pyyaml>=6.0",
 ]

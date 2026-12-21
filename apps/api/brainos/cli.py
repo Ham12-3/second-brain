@@ -152,6 +152,7 @@ def _eval(args: argparse.Namespace) -> int:
             get_settings(),
             answers=args.answers,
             embedder_name=args.embedder,
+            enrich=not args.no_enrich,
             only=args.only.split(",") if args.only else None,
         )
     )
@@ -195,7 +196,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         action="store_true",
         help="Also run the agent and an LLM judge on every question (calls the API; costs money)",
     )
-    p.add_argument("--embedder", choices=["openai", "fake"], help="Override EMBEDDING_PROVIDER")
+    p.add_argument("--embedder", choices=["none", "fake"], help="Override EMBEDDING_PROVIDER")
+    p.add_argument(
+        "--no-enrich",
+        action="store_true",
+        help="Import the fixture vault without Claude chunk enrichment (for comparison)",
+    )
     p.add_argument("--only", help="Comma-separated question ids, e.g. q01,q02")
     p.set_defaults(func=_eval)
 

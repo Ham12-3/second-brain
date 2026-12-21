@@ -137,7 +137,7 @@ class Orchestrator:
         model: ChatModel,
         registry: ToolRegistry,
         settings: Settings,
-        embedder: Embedder,
+        embedder: Embedder | None,
         prompt: Prompt | None = None,
     ) -> None:
         self.model = model

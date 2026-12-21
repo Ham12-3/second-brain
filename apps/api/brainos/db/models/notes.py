@@ -35,6 +35,13 @@ from brainos.db.enums import EditedBy, ParaBucket
 # size needs a migration plus a re-embed job; the app refuses to start on a mismatch.
 EMBEDDING_DIMENSIONS = 1536
 
+# Weighted search document: A = title/heading trail, B = chunk text, C = enrichment.
+TSV_EXPRESSION = (
+    "setweight(to_tsvector('english'::regconfig, coalesce(context, '')), 'A') || "
+    "setweight(to_tsvector('english'::regconfig, content), 'B') || "
+    "setweight(to_tsvector('english'::regconfig, coalesce(enrichment, '')), 'C')"
+)
+
 
 class Note(IdMixin, UserOwnedMixin, TimestampMixin, SoftDeleteMixin, Base):
     __tablename__ = "notes"
@@ -129,14 +136,10 @@ class Chunk(IdMixin, UserOwnedMixin, CreatedAtMixin, Base):
     token_count: Mapped[int] = mapped_column(Integer, nullable=False)
     embedding: Mapped[list[float] | None] = mapped_column(Vector(EMBEDDING_DIMENSIONS))
     embedding_model: Mapped[str | None] = mapped_column(String(128))
-    tsv: Mapped[str] = mapped_column(
-        TSVECTOR,
-        Computed(
-            "setweight(to_tsvector('english'::regconfig, coalesce(context, '')), 'A') || "
-            "setweight(to_tsvector('english'::regconfig, content), 'B')",
-            persisted=True,
-        ),
-    )
+    # Claude-written context line + likely search terms (contextual retrieval, ADR 0006).
+    # Indexed for keyword search only; never shown to the model as note content.
+    enrichment: Mapped[str] = mapped_column(Text, nullable=False, server_default="")
+    tsv: Mapped[str] = mapped_column(TSVECTOR, Computed(TSV_EXPRESSION, persisted=True))
 
     __table_args__ = (
         UniqueConstraint("note_id", "ordinal"),

@@ -1,4 +1,8 @@
-"""Embedding providers behind one interface (ADR 0004)."""
+"""Embedding providers behind one interface (ADR 0004).
+
+Off by default (ADR 0006): Anthropic has no embedding model and the stack is Anthropic-only.
+The interface stays so a local open-weight model can be added later without touching search.
+"""
 
 from __future__ import annotations
 
@@ -64,29 +68,6 @@ class Embedder(Protocol):
     async def embed(self, texts: Sequence[str]) -> list[list[float]]: ...
 
 
-class OpenAIEmbedder:
-    """OpenAI embeddings (default `text-embedding-3-small`, 1536 dims)."""
-
-    batch_size = 256
-
-    def __init__(self, api_key: str, model: str, dimensions: int) -> None:
-        from openai import AsyncOpenAI
-
-        self._client = AsyncOpenAI(api_key=api_key)
-        self.model = model
-        self.dimensions = dimensions
-
-    async def embed(self, texts: Sequence[str]) -> list[list[float]]:
-        vectors: list[list[float]] = []
-        for start in range(0, len(texts), self.batch_size):
-            batch = [t.replace("\n", " ") or " " for t in texts[start : start + self.batch_size]]
-            response = await self._client.embeddings.create(
-                model=self.model, input=batch, dimensions=self.dimensions
-            )
-            vectors.extend(d.embedding for d in sorted(response.data, key=lambda d: d.index))
-        return vectors
-
-
 class FakeEmbedder:
     """Deterministic bag-of-words hashing embedder for tests and keyless development.
 
@@ -118,19 +99,11 @@ class FakeEmbedder:
         return [self._vector(t) for t in texts]
 
 
-def get_embedder(settings: Settings) -> Embedder:
+def get_embedder(settings: Settings) -> Embedder | None:
+    """None means vector search is off; search runs on (Claude-enriched) keywords alone."""
     if settings.embedding_provider == "fake":
         return FakeEmbedder(settings.embedding_dimensions)
-    if settings.openai_api_key is None:
-        raise RuntimeError(
-            "EMBEDDING_PROVIDER=openai needs OPENAI_API_KEY. "
-            "Set the key, or EMBEDDING_PROVIDER=fake for keyless development."
-        )
-    return OpenAIEmbedder(
-        settings.openai_api_key.get_secret_value(),
-        settings.embedding_model,
-        settings.embedding_dimensions,
-    )
+    return None
 
 
 def embedding_text(context: str, content: str) -> str:

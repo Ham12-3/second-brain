@@ -16,7 +16,7 @@ REDACTED = "[REDACTED]"
 
 _TOKEN_PATTERNS = [
     re.compile(r"sk-ant-[A-Za-z0-9_\-]{10,}"),  # Anthropic
-    re.compile(r"sk-(?:proj-)?[A-Za-z0-9_\-]{20,}"),  # OpenAI
+    re.compile(r"sk-(?:proj-)?[A-Za-z0-9_\-]{20,}"),  # other sk- style keys
     re.compile(r"\b\d{6,12}:[A-Za-z0-9_\-]{30,}\b"),  # Telegram bot token
     re.compile(r"(?i)bearer\s+[A-Za-z0-9._\-]{16,}"),
     re.compile(r"gh[pousr]_[A-Za-z0-9]{20,}"),  # GitHub
