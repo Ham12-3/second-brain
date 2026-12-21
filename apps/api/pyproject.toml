@@ -1,0 +1,26 @@
+[project]
+name = "brainos"
+version = "0.1.0"
+description = "BrainOS API: agent core, memory, ingestion, tools and jobs"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "fastapi>=0.168",
+  "uvicorn[standard]>=0.58",
+  "pydantic>=2.11",
+  "pydantic-settings>=2.16",
+  "sqlalchemy[asyncio]>=2.1",
+  "alembic>=1.20",
+  "psycopg[binary]>=3.3",
+  "pgvector>=0.5",
+]
+
+[project.scripts]
+brainos = "brainos.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.13,<0.15"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "brainos"
+module-root = ""
