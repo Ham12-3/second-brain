@@ -43,6 +43,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             <Link href="/chat" className="text-muted-foreground hover:text-foreground">
               Chat
             </Link>
+            <Link href="/inbox" className="text-muted-foreground hover:text-foreground">
+              Inbox
+            </Link>
             <form action={logout} className="ml-auto">
               <button type="submit" className="text-muted-foreground hover:text-foreground">
                 Sign out
