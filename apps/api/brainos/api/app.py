@@ -12,15 +12,17 @@ from sqlalchemy import text
 
 from brainos import __version__
 from brainos.agent.orchestrator import Orchestrator
-from brainos.api import auth, capture, chat, library
+from brainos.api import approvals, auth, capture, chat, library
 from brainos.api.capture import Enqueue
 from brainos.api.chat import OrchestratorFactory
 from brainos.api.library import Reindex
 from brainos.config import Settings, get_settings
 from brainos.db.models import EMBEDDING_DIMENSIONS
 from brainos.db.session import Database
+from brainos.integrations.tool_source import build_tool_source
 from brainos.logs import configure_logging
 from brainos.storage import LocalBlobStore
+from brainos.tools.mcp_registry import ToolSource
 
 
 class HealthResponse(BaseModel):
@@ -49,6 +51,7 @@ def create_app(
     orchestrator_factory: OrchestratorFactory | None = None,
     enqueue: Enqueue | None = None,
     reindex: Reindex | None = None,
+    tool_source: ToolSource | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     check_settings(settings)
@@ -68,6 +71,7 @@ def create_app(
         app.state.settings = settings
         app.state.orchestrator_factory = orchestrator_factory or default_factory
         app.state.blobs = LocalBlobStore(settings.blob_dir)
+        app.state.tool_source = tool_source or build_tool_source(settings)
         try:
             if enqueue is not None:
                 app.state.enqueue = enqueue
@@ -91,6 +95,7 @@ def create_app(
     app.include_router(chat.router)
     app.include_router(capture.router)
     app.include_router(library.router)
+    app.include_router(approvals.router)
 
     @app.get("/health", response_model=HealthResponse)
     async def health(request: Request) -> HealthResponse:

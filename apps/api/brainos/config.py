@@ -97,6 +97,14 @@ class Settings(BaseSettings):
     # owner. Long and random; rotate by changing it in both places.
     service_token: SecretStr | None = None
 
+    # External tools via MCP (Phase 4, ADR 0009). Secrets referenced as ${NAME} in the config.
+    mcp_config_path: Path = REPO_ROOT / "config" / "mcp_servers.yaml"
+    github_token: SecretStr | None = None
+    google_oauth_client_id: str | None = None
+    google_oauth_client_secret: SecretStr | None = None
+    google_refresh_token: SecretStr | None = None
+    approval_ttl_days: int = Field(default=7, gt=0)
+
     # Evals use their own database, wiped on every run.
     eval_database_url: PostgresDsn | None = None
 
@@ -133,6 +141,17 @@ class Settings(BaseSettings):
             raise ValueError(f"unknown timezone: {v}") from exc
         return v
 
+    def mcp_secrets(self) -> dict[str, str | None]:
+        """Values that config/mcp_servers.yaml may reference as ${NAME}."""
+
+        def reveal(value: SecretStr | None) -> str | None:
+            return value.get_secret_value() if value is not None else None
+
+        return {
+            "GITHUB_TOKEN": reveal(self.github_token),
+            "GOOGLE_REFRESH_TOKEN": reveal(self.google_refresh_token),
+        }
+
     def secret_values(self) -> list[str]:
         """Every configured secret, for log redaction."""
         secrets = [
@@ -141,6 +160,9 @@ class Settings(BaseSettings):
             self.session_secret,
             self.telegram_bot_token,
             self.service_token,
+            self.github_token,
+            self.google_oauth_client_secret,
+            self.google_refresh_token,
         ]
         values = [s.get_secret_value() for s in secrets if s is not None]
         if self.database_url.hosts():

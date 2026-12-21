@@ -1,0 +1,55 @@
+# External MCP servers BrainOS may use (ADR 0009).
+#
+# Only the tools listed under each server are exposed to the agent; anything else the server
+# offers is ignored. Each tool has a risk level:
+#   read            runs freely (results are treated as untrusted data)
+#   write_internal  runs freely, logged (changes only BrainOS's own data)
+#   external        changes something outside BrainOS: always needs your approval first
+# A tool listed without a risk is treated as external.
+#
+# Secrets are never written here: ${NAME} is filled from .env. A server whose secrets are
+# missing is skipped.
+
+servers:
+  calendar:
+    transport: http
+    # Google's endpoint for hosts without interactive approval prompts; BrainOS does its own.
+    url: https://calendarmcp.googleapis.com/mcp/v1self
+    auth: google
+    tools:
+      list_events: {risk: read}
+      search_events: {risk: read}
+      get_event: {risk: read}
+      list_calendars: {risk: read}
+
+  gmail:
+    transport: http
+    url: https://gmailmcp.googleapis.com/mcp/v1self
+    auth: google
+    tools:
+      create_draft:
+        risk: external
+        preview: "Create a Gmail draft (not sent) to {to}, subject {subject!r}:\n\n{body}"
+
+  github:
+    transport: stdio
+    # GitHub's official server, read-only, issues toolset only.
+    command: docker
+    args:
+      - run
+      - -i
+      - --rm
+      - -e
+      - GITHUB_PERSONAL_ACCESS_TOKEN
+      - -e
+      - GITHUB_READ_ONLY=1
+      - -e
+      - GITHUB_TOOLSETS=issues
+      - ghcr.io/github/github-mcp-server
+    env:
+      GITHUB_PERSONAL_ACCESS_TOKEN: ${GITHUB_TOKEN}
+    tools:
+      list_issues: {risk: read}
+      search_issues: {risk: read}
+      issue_read: {risk: read}
+      get_issue: {risk: read}

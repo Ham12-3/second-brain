@@ -27,8 +27,6 @@ from brainos.memory.embeddings import Embedder
 
 log = logging.getLogger(__name__)
 
-APPROVAL_TTL = timedelta(days=7)
-
 
 @dataclass(frozen=True)
 class ToolContext:
@@ -62,15 +60,17 @@ class Tool:
     risk: RiskLevel
     handler: Handler
     preview: Callable[[dict[str, Any]], str] | None = None  # required for external tools
+    strict: bool = True  # the API guarantees the input matches the schema
 
     def definition(self) -> dict[str, Any]:
-        # strict: the API guarantees the input matches the schema.
-        return {
+        definition: dict[str, Any] = {
             "name": self.name,
             "description": self.description,
             "input_schema": self.input_schema,
-            "strict": True,
         }
+        if self.strict:
+            definition["strict"] = True
+        return definition
 
 
 class ToolRegistry:
@@ -85,6 +85,10 @@ class ToolRegistry:
 
     def get(self, name: str) -> Tool | None:
         return self._tools.get(name)
+
+    def with_tools(self, extra: list[Tool]) -> ToolRegistry:
+        """A registry with these extra tools added (e.g. external MCP tools for one run)."""
+        return ToolRegistry([*self._tools.values(), *extra])
 
     def definitions(self) -> list[dict[str, Any]]:
         # Sorted, so the tool block is byte-identical across requests (prompt caching).
@@ -119,7 +123,7 @@ class ToolRegistry:
             risk_level=tool.risk,
             arguments=args,
             preview=tool.preview(args),
-            expires_at=datetime.now(UTC) + APPROVAL_TTL,
+            expires_at=datetime.now(UTC) + timedelta(days=ctx.settings.approval_ttl_days),
         )
         ctx.session.add(approval)
         await ctx.session.flush()

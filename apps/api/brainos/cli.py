@@ -220,6 +220,66 @@ def _export(args: argparse.Namespace) -> int:
     return asyncio.run(_export_async(Path(args.folder)))
 
 
+def _connect_google(_: argparse.Namespace) -> int:
+    import webbrowser
+
+    from brainos.config import REPO_ROOT
+    from brainos.integrations.google import GoogleAuthError, run_consent_flow, set_env_value
+
+    settings = get_settings()
+    if not (settings.google_oauth_client_id and settings.google_oauth_client_secret):
+        print(
+            "Set GOOGLE_OAUTH_CLIENT_ID and GOOGLE_OAUTH_CLIENT_SECRET in .env first "
+            "(see README: Google setup).",
+            file=sys.stderr,
+        )
+        return 2
+
+    def show(url: str) -> None:
+        print("Opening Google sign-in in your browser. If it doesn't open, visit:\n")
+        print(url, "\n")
+        webbrowser.open(url)
+
+    try:
+        token = run_consent_flow(
+            settings.google_oauth_client_id,
+            settings.google_oauth_client_secret.get_secret_value(),
+            show_url=show,
+        )
+    except GoogleAuthError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    set_env_value(REPO_ROOT / ".env", "GOOGLE_REFRESH_TOKEN", token)
+    print("Connected. Saved GOOGLE_REFRESH_TOKEN to .env. Restart the API to pick it up.")
+    return 0
+
+
+async def _mcp_tools_async() -> int:
+    from brainos.integrations.tool_source import build_tool_source
+
+    settings = get_settings()
+    source = build_tool_source(settings)
+    if not source.servers:
+        print("No MCP servers are configured with their secrets yet (see config/mcp_servers.yaml).")
+        return 0
+    print("Configured:", ", ".join(source.servers))
+    tools = await source.tools(refresh=True)
+    if not tools:
+        print("No tools available: check the servers are reachable and the tool names match.")
+        return 1
+    for tool in sorted(tools, key=lambda t: t.name):
+        print(f"  {tool.name:<32} {tool.risk.value:<15} {tool.description[:60]}")
+    reached = {t.name.split("__", 1)[0] for t in tools}
+    for name in source.servers:
+        if name not in reached:
+            print(f"  ({name}: unreachable, or none of its allowed tools exist)")
+    return 0
+
+
+def _mcp_tools(_: argparse.Namespace) -> int:
+    return asyncio.run(_mcp_tools_async())
+
+
 def _eval(args: argparse.Namespace) -> int:
     from brainos.evals.runner import run_eval
 
@@ -274,6 +334,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     p = sub.add_parser("export", help="Export all notes as markdown files in PARA folders")
     p.add_argument("folder", help="An empty folder, or one a previous export created")
     p.set_defaults(func=_export)
+
+    sub.add_parser(
+        "connect-google", help="Sign in to Google for Gmail drafts and Calendar"
+    ).set_defaults(func=_connect_google)
+    sub.add_parser("mcp-tools", help="List the external MCP tools the agent can use").set_defaults(
+        func=_mcp_tools
+    )
 
     p = sub.add_parser("eval", help="Run retrieval (and with --answers, answer) evals")
     p.add_argument(

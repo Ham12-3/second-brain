@@ -30,7 +30,7 @@ from brainos.db.enums import Channel, MessageRole, RunStatus, StepKind
 from brainos.db.models import AgentRun, AgentStep, Conversation, ConversationMessage, Note
 from brainos.logs import redact
 from brainos.memory.embeddings import Embedder
-from brainos.tools.base import ToolContext, ToolOutput, ToolRegistry
+from brainos.tools.base import Tool, ToolContext, ToolOutput, ToolRegistry
 from brainos.tools.memory_tools import parse_note_source
 
 log = logging.getLogger(__name__)
@@ -140,8 +140,10 @@ class Orchestrator:
         embedder: Embedder | None,
         prompt: Prompt | None = None,
         enqueue: Callable[[uuid.UUID], Awaitable[None]] | None = None,
+        external_tools: Callable[[], Awaitable[list[Tool]]] | None = None,
     ) -> None:
         self.enqueue = enqueue
+        self.external_tools = external_tools
         self.model = model
         self.registry = registry
         self.settings = settings
@@ -255,13 +257,19 @@ class Orchestrator:
             enqueue=self.enqueue,
         )
         final: ModelTurn | None = None
+        registry = self.registry
+        if self.external_tools is not None:
+            try:
+                registry = registry.with_tools(await self.external_tools())
+            except Exception:
+                log.warning("external tools unavailable for run %s", run.id, exc_info=True)
         try:
             for _ in range(self.settings.agent_max_iterations):
                 t0 = time.monotonic()
                 turn: ModelTurn | None = None
                 async for event in self.model.stream(
                     system=self.system_blocks(),
-                    tools=self.registry.definitions(),
+                    tools=registry.definitions(),
                     messages=messages,
                     max_tokens=self.settings.agent_max_tokens,
                 ):
@@ -309,7 +317,7 @@ class Orchestrator:
                     name, args = block["name"], dict(block.get("input") or {})
                     yield AgentEvent("tool", {"name": name, "status": "started"})
                     t1 = time.monotonic()
-                    output: ToolOutput = await self.registry.execute(name, args, ctx)
+                    output: ToolOutput = await registry.execute(name, args, ctx)
                     await log_step(
                         kind=StepKind.TOOL_CALL,
                         name=name,

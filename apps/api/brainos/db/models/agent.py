@@ -152,6 +152,8 @@ class Approval(IdMixin, UserOwnedMixin, TimestampMixin, Base):
     decided_via: Mapped[Channel | None] = mapped_column(str_enum(Channel, "approval_channel"))
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # When the Telegram bot announced it (so it is announced once).
+    notified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     __table_args__ = (
         Index(

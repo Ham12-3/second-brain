@@ -34,6 +34,7 @@ async def chat(body: ChatRequest, request: Request, user: CurrentUser) -> Stream
     try:
         orchestrator = factory()
         orchestrator.enqueue = request.app.state.enqueue  # save_note queues its item
+        orchestrator.external_tools = request.app.state.tool_source.tools  # MCP tools
     except RuntimeError as exc:  # e.g. AGENT_MODEL or an API key missing
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
     sessionmaker = request.app.state.db.sessionmaker
