@@ -130,6 +130,10 @@ async def score_organiser(
             history = [f for f in facts if not f.is_current]
             ok = any(want["previous"].lower() in f.object_text.lower() for f in history)
             detail += f", history {[f.object_text for f in history]}"
+        if ok and want.get("never"):
+            wrong = [f.object_text for f in facts if want["never"].lower() in f.object_text.lower()]
+            ok = not wrong
+            detail += f", must never contain {want['never']!r}: {wrong}"
         score.add("facts", label, ok, detail)
 
     commitments = list(
@@ -153,6 +157,16 @@ async def score_organiser(
             bool(hits) and due_ok,
             f"found {[(c.description, c.due_at) for c in hits] or 'none'}",
         )
+
+    for want in spec.get("not_commitments", []):
+        label = f"no {want['direction']} {want['counterparty']}"
+        wrong = [
+            c.description
+            for c in commitments
+            if c.direction.value == want["direction"]
+            and _counterparty_is(c, want["counterparty"], entities)
+        ]
+        score.add("commitments", label, not wrong, f"found {wrong}")
 
     tasks = list(await session.scalars(select(Task).where(Task.user_id == user_id)))
     for word in spec["tasks"]:

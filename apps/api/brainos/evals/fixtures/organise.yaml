@@ -57,12 +57,20 @@ facts:
   - {entity: Atlas, predicate: launch, current: "09-15", previous: "06-30"}
   - {entity: Kestrel, predicate: backend, current: Supabase, previous: Firebase}
   - {entity: Ben Okafor, predicate: location, current: Manchester}
+  # "Mapbox over Google Maps": the rejected option must not become a fact.
+  - {entity: Kestrel, predicate: map, current: Mapbox, never: Google}
 
 # Commitments (direction, counterparty, a word that must appear, and the due date if known).
 commitments:
   - {direction: i_owe, counterparty: Marta Silva, contains: Figma, due: "2026-05-08"}
   - {direction: i_owe, counterparty: Marta Silva, contains: Mapbox, due: "2026-05-08"}
   - {direction: owed_to_me, counterparty: Marta Silva, contains: logo, due: "2026-05-20"}
+  - {direction: owed_to_me, counterparty: Ben Okafor, contains: check, due: "2026-06-20"}
+
+# Commitments that must not exist: wrong direction, or a request mistaken for a promise.
+not_commitments:
+  - {direction: i_owe, counterparty: Ben Okafor}
+  - {direction: i_owe, counterparty: Priya Shah}
 
 # Open tasks (a word that must appear in some task title).
 tasks: [runbook, post, address]

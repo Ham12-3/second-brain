@@ -391,12 +391,12 @@ async def get_entity(entity_id: uuid.UUID, request: Request, user: CurrentUser) 
             for ep in episodes
         ]
         episode_notes = {ep.source_note_id for ep in episodes}
+        # Only dated notes belong on a timeline; undated ones (profiles, references) would
+        # otherwise show up under their import date.
         timeline += [
-            TimelineEntry(
-                kind="note", title=n.title, at=n.occurred_at or n.updated_at, note_id=n.id
-            )
+            TimelineEntry(kind="note", title=n.title, at=n.occurred_at, note_id=n.id)
             for n in notes
-            if n.id not in episode_notes
+            if n.id not in episode_notes and n.occurred_at is not None
         ]
         timeline.sort(key=lambda t: t.at, reverse=True)
 

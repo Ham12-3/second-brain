@@ -29,9 +29,10 @@ client using `SERVICE_TOKEN` and serves one Telegram chat.
    idempotent.
 2. Parse to text (markdown, URL, PDF, audio transcript, email).
 3. Clean, title, summarise (`FAST_MODEL`).
-4. Classify into PARA (Phase 3).
-5. Extract entities, facts, tasks, commitments, dates (Phase 3).
-6. Link to existing entities: match name + aliases before creating (Phase 3).
+4. Classify into PARA, extract entities, facts, tasks, commitments and episodes, and link to
+   existing entities (name, aliases, unique first name) before creating new ones. This is a
+   separate `organise_note` job (ADR 0008); edits trigger `reindex_note`, which re-chunks and
+   re-organises.
 7. Chunk by heading; Claude (FAST_MODEL) writes search terms per chunk (enrichment, ADR 0006);
    store. Embeddings only if an embedder is configured (none by default).
 8. Conflicting facts: both kept, newer marked `is_current`, older gets `superseded_by_id`.

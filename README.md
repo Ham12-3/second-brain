@@ -22,6 +22,8 @@ make api                  # http://localhost:8000/health
 make worker               # processes captures (links, PDFs, notes)
 make web                  # http://localhost:3000 -> sign in -> Chat / Inbox
 make bot                  # Telegram bot (see "Telegram setup" below)
+uv run brainos organise   # file existing notes into PARA and build the knowledge graph
+uv run brainos export ~/BrainOS-export   # read/edit your notes as markdown
 make eval                 # retrieval scores; `make eval answers=1` for answer quality
 make check                # lint + tests
 ```
@@ -49,7 +51,7 @@ make check                # lint + tests
 | 0 | Foundations: repo, schema, tooling, CI | done |
 | 1 | Ask my brain: markdown import, hybrid search, cited chat, evals | done |
 | 2 | Capture from anywhere: Telegram, links, PDFs, inbox (voice deferred) | done |
-| 3 | Auto-organise: PARA, entities, commitments, markdown export | next |
-| 4 | Actions with approvals: MCP clients, audit log | |
+| 3 | Auto-organise: PARA, entities, commitments, markdown export | done |
+| 4 | Actions with approvals: MCP clients, audit log | next |
 | 5 | Proactive agents: morning brief, weekly review | |
 | 6 | Polish: MCP server, cost tracking, deploy | |

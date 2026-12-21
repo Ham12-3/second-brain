@@ -9,7 +9,7 @@ second-brain: capture → organise (PARA) → remember → answer with citations
 Memory and retrieval quality come first, so they are tested and evaluated.
 
 Built phase by phase. **Stop at the end of each phase for review**; don't start the next one
-until the user says so. Current phase: **2 (Capture from anywhere), done, awaiting review.**
+until the user says so. Current phase: **3 (Auto-organise), done, awaiting review.**
 
 ## Commands
 
@@ -27,6 +27,9 @@ make bot       # Telegram bot (needs TELEGRAM_BOT_TOKEN, SERVICE_TOKEN; API runn
 make import dir=~/notes              # queue a markdown folder (or: brainos import DIR --inline)
 make eval                            # retrieval evals, no model calls
 make eval answers=1                  # + agent answers and LLM judge (costs money)
+uv run brainos eval --organise       # + organise the vault and score the organiser (cents)
+uv run brainos organise [--all]      # backfill PARA + knowledge graph for existing notes
+uv run brainos export ~/BrainOS-export   # markdown, one file per note, PARA folders
 make migration m="describe change"   # autogenerate, then REVIEW the file
 uv run brainos create-user --email you@example.com
 uv run brainos hash-password         # for WEB_PASSWORD_HASH
@@ -50,11 +53,13 @@ apps/api/brainos/     Python package (FastAPI, agent, memory, jobs)
   db/                 models/, enums.py, base.py (mixins, str_enum), migrations/ (Alembic)
   db/migrate.py       Alembic helpers; two branches: ours + Procrastinate's (always `heads`)
   ingest/             markdown parser, heading-aware chunker, summariser, vault import
-  memory/             write.py (write path), search.py (hybrid search), embeddings.py
+  memory/             write.py (write path), search.py (hybrid search), embeddings.py,
+                      organiser.py (Claude call) + graph.py (apply: entities, facts, tasks…)
+  export.py           markdown export
   agent/              orchestrator loop, model adapter, pricing, prompts/*.vN.md
   tools/              Tool + ToolRegistry (risk levels), memory tools
   jobs/               Procrastinate app + tasks
-  api/                auth (password/service token), chat (SSE), notes, capture + inbox
+  api/                auth, chat (SSE), capture + inbox, library (notes, entities, tasks)
   ingest/extractors.py  links via Claude web fetch, PDFs via Claude (ADR 0007)
   storage.py          content-addressed blob store for uploads (BLOB_DIR)
   evals/              fixture vault, questions.yaml, metrics, runner
@@ -92,7 +97,11 @@ docs/architecture.md  how it fits together; docs/decisions/ = ADRs
 - **Agent loop**: history is append-only (thinking blocks must replay unchanged); the date
   goes in the user turn so tools+system stay cacheable; tool definitions are sorted.
 - **Memory tools** return `search_result` blocks with source `note:<uuid>`; a tool_result
-  holding search results may hold only search results.
+  holding search results may hold only search results. Graph tools group facts/promises by
+  their source note for the same reason.
+- **Graph rules live in code** (`memory/graph.py`, ADR 0008): facts are never deleted (newer
+  supersedes), tasks/commitments never deleted, hand-set PARA (`para_locked`) never changed.
+  Change the organiser prompt by adding `organise.vN.md` and run `brainos eval --organise`.
 - **Tests**: the model is faked with `tests/fakes.py::FakeChatModel`; embeddings with
   `FakeEmbedder`. No test makes a network call.
 - **Tests alongside code.** Small focused commits (`feat(scope): …`, `fix:`, `build:`, `ci:`, `docs:`).

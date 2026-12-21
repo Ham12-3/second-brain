@@ -103,6 +103,25 @@ async function EntityView({ params }: { params: Promise<{ id: string }> }) {
         </Section>
       ) : null}
 
+      <Section title={`Notes (${e.notes.length})`}>
+        {e.notes.length ? (
+          <ul className="space-y-1 text-sm" aria-label="Notes">
+            {e.notes.map((n) => (
+              <li key={n.id}>
+                <Link href={`/notes/${n.id}`} className="hover:underline">
+                  {n.title}
+                </Link>
+                {n.occurred_at ? (
+                  <span className="text-muted-foreground"> · {formatDate(n.occurred_at)}</span>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-muted-foreground text-sm">No notes yet.</p>
+        )}
+      </Section>
+
       <Section title="Timeline">
         {e.timeline.length ? (
           <ol className="space-y-1 text-sm" aria-label="Timeline">
