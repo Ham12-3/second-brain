@@ -28,13 +28,18 @@
 7. Chunk by heading, embed, store.
 8. Conflicting facts: both kept, newer marked `is_current`, older gets `superseded_by_id`.
 
-Every step is retried by the queue. A failed item ends `status=failed` with `error`, visible in
+Capture and processing are separate: `brainos import` captures every file (idempotent on
+content hash) and either queues one `process_item` job per new item or, with `--inline`,
+processes them directly. Re-importing a changed file updates the note by `source_path` and
+keeps the old version in `note_revisions`. Every step is retried by the queue (3 attempts). A failed item ends `status=failed` with `error`, visible in
 the Inbox page with a retry button.
 
 ## Read path (request; fast)
 
-1. Embed the question; vector search (HNSW, cosine) and full-text search (`websearch_to_tsquery`
-   over a generated, weighted `tsvector`) in parallel.
+1. Embed the question; vector search (HNSW, cosine) and full-text search over a generated,
+   weighted `tsvector` (title/heading trail weighted A, text B). The keyword query ORs the
+   question's stemmed words (`websearch_to_tsquery` would AND them, which misses most
+   natural-language questions) and ranks with `ts_rank_cd`.
 2. Merge with reciprocal rank fusion (k=60).
 3. Boost by recency and by links to entities named in the question.
 4. Optional rerank (flag).

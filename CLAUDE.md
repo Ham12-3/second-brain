@@ -9,23 +9,32 @@ second-brain: capture → organise (PARA) → remember → answer with citations
 Memory and retrieval quality come first, so they are tested and evaluated.
 
 Built phase by phase. **Stop at the end of each phase for review**; don't start the next one
-until the user says so. Current phase: **0 (Foundations), done, awaiting review.**
+until the user says so. Current phase: **1 (Ask my brain), done, awaiting review.**
 
 ## Commands
 
 ```bash
 make setup     # uv sync + pnpm install
 make up        # Postgres+pgvector on localhost:5433 (docker compose)
-make migrate   # alembic upgrade head
+make migrate   # brainos migrate: our migrations + the job queue's
 make api       # FastAPI on :8000
 make web       # Next.js on :3000
 make test      # pytest (real Postgres) + vitest
 make lint      # ruff, ruff format --check, mypy --strict, eslint, prettier, tsc
 make check     # lint + test (what CI runs)
+make worker    # background worker (Procrastinate) for queued imports
+make import dir=~/notes              # queue a markdown folder (or: brainos import DIR --inline)
+make eval                            # retrieval evals, no model calls
+make eval answers=1                  # + agent answers and LLM judge (costs money)
 make migration m="describe change"   # autogenerate, then REVIEW the file
 uv run brainos create-user --email you@example.com
 uv run brainos hash-password         # for WEB_PASSWORD_HASH
+uv run brainos process-inbox         # re-queue inbox/failed items
 ```
+
+Run `make eval` after any change to memory, search, chunking or prompts. Results land in
+`apps/api/brainos/evals/results/` (gitignored); compare `recall_at_5`, `mrr`, and with
+`answers=1` `pass_rate`, `grounded`, `citation_precision`.
 
 Docker CLI on this Mac lives at `/Applications/Docker.app/Contents/Resources/bin` (not on PATH by default).
 
@@ -36,7 +45,14 @@ apps/api/brainos/     Python package (FastAPI, agent, memory, jobs)
   config.py           all settings (pydantic-settings); model names come from env only
   logs.py             logging with secret redaction
   db/                 models/, enums.py, base.py (mixins, str_enum), migrations/ (Alembic)
-  agent/ memory/ ingest/ tools/ jobs/ api/ evals/   (filled in from Phase 1)
+  db/migrate.py       Alembic helpers; two branches: ours + Procrastinate's (always `heads`)
+  ingest/             markdown parser, heading-aware chunker, summariser, vault import
+  memory/             write.py (write path), search.py (hybrid search), embeddings.py
+  agent/              orchestrator loop, model adapter, pricing, prompts/*.vN.md
+  tools/              Tool + ToolRegistry (risk levels), memory tools
+  jobs/               Procrastinate app + tasks
+  api/                auth (password -> signed token), chat (SSE), notes
+  evals/              fixture vault, questions.yaml, metrics, runner
 apps/api/tests/       pytest; real Postgres; each test rolls back
 apps/web/             Next.js 16 (App Router, Cache Components on), Tailwind 4, shadcn/ui, Vitest
 apps/bot/             Telegram bot (Phase 2)
@@ -63,6 +79,14 @@ docs/architecture.md  how it fits together; docs/decisions/ = ADRs
 - **Web**: this Next.js version differs from older ones. Read `apps/web/node_modules/next/dist/docs/`
   before writing Next code (see `apps/web/AGENTS.md`). Uncached data must render inside `<Suspense>`.
   The product name comes from the API, not from web config.
+- **Prompts** live in `agent/prompts/<name>.vN.md`; add a new version rather than editing a
+  released one, and re-run evals. Runs log `prompt_version` (`name.vN+hash`).
+- **Agent loop**: history is append-only (thinking blocks must replay unchanged); the date
+  goes in the user turn so tools+system stay cacheable; tool definitions are sorted.
+- **Memory tools** return `search_result` blocks with source `note:<uuid>`; a tool_result
+  holding search results may hold only search results.
+- **Tests**: the model is faked with `tests/fakes.py::FakeChatModel`; embeddings with
+  `FakeEmbedder`. No test makes a network call.
 - **Tests alongside code.** Small focused commits (`feat(scope): …`, `fix:`, `build:`, `ci:`, `docs:`).
 - **Ask before adding a paid service or a dependency not already in use.**
 
@@ -71,3 +95,8 @@ docs/architecture.md  how it fits together; docs/decisions/ = ADRs
 - Postgres runs on **5433** locally (5432 was taken on the dev machine). CI uses 5432.
 - `.env` empty values count as unset (`env_ignore_empty=True`).
 - `zoneinfo` needs system tz data; slim Docker images will need the `tzdata` package.
+- Alembic runs its own event loop: call `reset_database`/`upgrade` via `asyncio.to_thread`
+  from async code.
+- The ingest worker runs with concurrency 1 so wikilinks between notes processed together
+  resolve.
+- Web: `PageProps<...>` route types only exist after `next build`; type params directly.

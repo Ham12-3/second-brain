@@ -16,8 +16,11 @@ make setup                # uv sync + pnpm install
 make up                   # Postgres + pgvector on localhost:5433
 make migrate
 uv run brainos create-user --email you@example.com
+uv run brainos hash-password   # put the output in WEB_PASSWORD_HASH; set SESSION_SECRET too
+uv run brainos import ~/notes --inline   # or queue it and run `make worker`
 make api                  # http://localhost:8000/health
-make web                  # http://localhost:3000
+make web                  # http://localhost:3000 -> sign in -> Chat
+make eval                 # retrieval scores; `make eval answers=1` for answer quality
 make check                # lint + tests
 ```
 
@@ -32,8 +35,8 @@ make check                # lint + tests
 | Phase | Scope | State |
 |---|---|---|
 | 0 | Foundations: repo, schema, tooling, CI | done |
-| 1 | Ask my brain: markdown import, hybrid search, cited chat, evals | next |
-| 2 | Capture from anywhere: Telegram, URLs, PDFs, voice | |
+| 1 | Ask my brain: markdown import, hybrid search, cited chat, evals | done |
+| 2 | Capture from anywhere: Telegram, URLs, PDFs, voice | next |
 | 3 | Auto-organise: PARA, entities, commitments, markdown export | |
 | 4 | Actions with approvals: MCP clients, audit log | |
 | 5 | Proactive agents: morning brief, weekly review | |

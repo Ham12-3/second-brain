@@ -25,6 +25,15 @@ migration: ## Autogenerate a migration: make migration m="add foo"
 api: ## Run the API with reload on :8000
 	uv run uvicorn brainos.api.app:app --factory --reload --port 8000
 
+worker: ## Run the background worker (processes imports)
+	uv run brainos worker
+
+import: ## Import a markdown folder: make import dir=~/notes
+	uv run brainos import "$(dir)"
+
+eval: ## Retrieval evals (free). Add answers=1 to run the agent + judge (costs money)
+	uv run brainos eval $(if $(answers),--answers,)
+
 web: ## Run the web app on :3000
 	cd $(WEB) && pnpm dev
 
@@ -45,4 +54,4 @@ test: ## Run all tests (needs `make up`)
 
 check: lint test ## Everything CI runs
 
-.PHONY: help setup up down migrate migration api web lint fmt test check
+.PHONY: help setup up down migrate migration api worker import eval web lint fmt test check
