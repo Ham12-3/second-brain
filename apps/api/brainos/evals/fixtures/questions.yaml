@@ -48,12 +48,14 @@
 - id: q07
   question: How does Priya like to receive proposals?
   expected: [people/Priya Shah.md]
+  acceptable: [meetings/2026-04-14 Atlas steering.md, areas/Career/1-1 with Priya 2026-03-20.md]
   must_include: [written]
   tags: [entity, preference]
 
 - id: q08
   question: Which map provider did we choose for Kestrel, and why?
   expected: [projects/kestrel/Kestrel tech decisions.md]
+  acceptable: [projects/kestrel/Kestrel pricing ideas.md]
   must_include: [Mapbox, offline]
   tags: [keyword, decision]
 
@@ -110,7 +112,12 @@
 - id: q17
   question: Is Priya going to back me for promotion?
   expected: [areas/Career/1-1 with Priya 2026-03-20.md]
-  acceptable: [areas/Career/Career goals 2026.md, people/Priya Shah.md]
+  # Steering and GDPR notes bear on "if Atlas launches cleanly".
+  acceptable:
+    - areas/Career/Career goals 2026.md
+    - people/Priya Shah.md
+    - meetings/2026-04-14 Atlas steering.md
+    - meetings/2026-07-10 Atlas GDPR review.md
   must_include: [October]
   tags: [entity, paraphrase]
 

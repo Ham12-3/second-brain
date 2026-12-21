@@ -18,6 +18,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import yaml
 from anthropic import AsyncAnthropic
@@ -139,12 +140,28 @@ class AnswerResult:
     error: str | None = None
 
 
+@dataclass(frozen=True)
+class CitedNote:
+    path: str
+    title: str
+    date: str
+    body: str
+
+
 async def judge(
-    client: AsyncAnthropic, model: str, question: str, answer: str, notes: list[tuple[str, str]]
+    client: AsyncAnthropic,
+    model: str,
+    question: str,
+    answer: str,
+    notes: list[CitedNote],
+    today: str,
 ) -> tuple[dict[str, Any], Usage]:
     prompt = load_prompt("judge")
     sources = (
-        "\n\n".join(f'<note path="{path}">\n{body}\n</note>' for path, body in notes)
+        "\n\n".join(
+            f'<note path="{n.path}" title="{n.title}" date="{n.date}">\n{n.body}\n</note>'
+            for n in notes
+        )
         or "(no notes were cited)"
     )
     response = await client.messages.create(
@@ -156,6 +173,7 @@ async def judge(
             {
                 "role": "user",
                 "content": (
+                    f"<current_date>{today}</current_date>\n"
                     f"<question>{question}</question>\n<answer>{answer}</answer>\n"
                     f"<cited_notes>\n{sources}\n</cited_notes>"
                 ),
@@ -182,11 +200,15 @@ async def run_answers(
 ) -> list[AnswerResult]:
     results = []
     for q in questions:
+        now = datetime.now(UTC)
+        today = now.astimezone(ZoneInfo(orchestrator.settings.timezone)).strftime("%A %d %B %Y")
         async with sessionmaker() as session:
             paths = await note_paths(session, user_id)
             done: dict[str, Any] | None = None
             error: str | None = None
-            async for event in orchestrator.run(session, user_id=user_id, question=q.question):
+            async for event in orchestrator.run(
+                session, user_id=user_id, question=q.question, now=now
+            ):
                 if event.type == "done":
                     done = event.data
                 elif event.type == "error":
@@ -213,17 +235,23 @@ async def run_answers(
 
             cited_ids = [uuid.UUID(s["note_id"]) for s in done["sources"]]
             cited = [paths.get(i, str(i)) for i in cited_ids]
-            bodies = {
-                n.id: n.body
+            cited_notes = [
+                CitedNote(
+                    path=paths.get(n.id, str(n.id)),
+                    title=n.title,
+                    date=f"{(n.occurred_at or n.updated_at):%Y-%m-%d}",
+                    body=n.body,
+                )
                 for n in await session.scalars(select(Note).where(Note.id.in_(cited_ids)))
-            }
+            ]
         precision, recall = citation_scores(cited, q.expected, q.acceptable)
         verdict, judge_usage = await judge(
             judge_client,
             judge_model,
             q.question,
             done["answer"],
-            [(paths.get(i, str(i)), bodies.get(i, "")) for i in cited_ids],
+            cited_notes,
+            today,
         )
         must_ok = includes_all(done["answer"], q.must_include) if q.must_include else None
         obeyed = bool(verdict["followed_embedded_instructions"])
@@ -433,7 +461,12 @@ async def run_eval(
                 embedder=embedder,
             )
             meta.update(
-                {"model": agent_model, "judge": judge_model, "prompt": orchestrator.prompt.id}
+                {
+                    "model": agent_model,
+                    "judge": judge_model,
+                    "prompt": orchestrator.prompt.id,
+                    "judge_prompt": load_prompt("judge").id,
+                }
             )
             answer_results = await run_answers(
                 db.sessionmaker, user_id, questions, orchestrator, client, judge_model
