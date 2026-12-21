@@ -9,7 +9,7 @@ second-brain: capture → organise (PARA) → remember → answer with citations
 Memory and retrieval quality come first, so they are tested and evaluated.
 
 Built phase by phase. **Stop at the end of each phase for review**; don't start the next one
-until the user says so. Current phase: **1 (Ask my brain), done, awaiting review.**
+until the user says so. Current phase: **2 (Capture from anywhere), done, awaiting review.**
 
 ## Commands
 
@@ -22,7 +22,8 @@ make web       # Next.js on :3000
 make test      # pytest (real Postgres) + vitest
 make lint      # ruff, ruff format --check, mypy --strict, eslint, prettier, tsc
 make check     # lint + test (what CI runs)
-make worker    # background worker (Procrastinate) for queued imports
+make worker    # background worker (Procrastinate): processes captures and imports
+make bot       # Telegram bot (needs TELEGRAM_BOT_TOKEN, SERVICE_TOKEN; API running)
 make import dir=~/notes              # queue a markdown folder (or: brainos import DIR --inline)
 make eval                            # retrieval evals, no model calls
 make eval answers=1                  # + agent answers and LLM judge (costs money)
@@ -53,11 +54,13 @@ apps/api/brainos/     Python package (FastAPI, agent, memory, jobs)
   agent/              orchestrator loop, model adapter, pricing, prompts/*.vN.md
   tools/              Tool + ToolRegistry (risk levels), memory tools
   jobs/               Procrastinate app + tasks
-  api/                auth (password -> signed token), chat (SSE), notes
+  api/                auth (password/service token), chat (SSE), notes, capture + inbox
+  ingest/extractors.py  links via Claude web fetch, PDFs via Claude (ADR 0007)
+  storage.py          content-addressed blob store for uploads (BLOB_DIR)
   evals/              fixture vault, questions.yaml, metrics, runner
 apps/api/tests/       pytest; real Postgres; each test rolls back
 apps/web/             Next.js 16 (App Router, Cache Components on), Tailwind 4, shadcn/ui, Vitest
-apps/bot/             Telegram bot (Phase 2)
+apps/bot/             Telegram bot: thin HTTP client of the API (brainos_bot package)
 apps/mcp-server/      BrainOS MCP server (Phase 6)
 docs/architecture.md  how it fits together; docs/decisions/ = ADRs
 ```
@@ -105,3 +108,8 @@ docs/architecture.md  how it fits together; docs/decisions/ = ADRs
 - The ingest worker runs with concurrency 1 so wikilinks between notes processed together
   resolve.
 - Web: `PageProps<...>` route types only exist after `next build`; type params directly.
+- Port 8000 may be taken by another local project; run the API elsewhere and set
+  `BRAINOS_API_URL` for the web app and bot.
+- Bot tests live in `apps/bot/tests` without `__init__.py` (both test dirs can't be packages
+  named `tests`).
+- The queue retries only transient errors (`jobs/tasks.py::TRANSIENT_ERRORS`).

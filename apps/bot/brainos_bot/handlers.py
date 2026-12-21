@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import html
+import re
+
 from brainos_bot.api import PDF_TYPE, URL_TYPE, Answer, ApiError, BrainOSClient
 
 TELEGRAM_MAX_TEXT = 4096
@@ -53,14 +56,26 @@ async def handle_document(
     return capture_reply(captured.content_type, captured.created)
 
 
+def to_telegram_html(markdown: str) -> str:
+    """Escape for Telegram's HTML parse mode, keeping **bold**, *italic* and `code`."""
+    text = html.escape(markdown, quote=False)
+    text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text, flags=re.S)
+    text = re.sub(r"(?<![\w*])\*(?!\s)(.+?)(?<!\s)\*(?![\w*])", r"<i>\1</i>", text)
+    return re.sub(r"`([^`\n]+)`", r"<code>\1</code>", text)
+
+
 def format_answer(answer: Answer, web_url: str | None) -> str:
-    text = answer.text.strip() or "I couldn't produce an answer."
+    """The answer as Telegram HTML, with a numbered source list."""
+    text = to_telegram_html(answer.text.strip() or "I couldn't produce an answer.")
     if answer.sources:
         lines = []
         for source in answer.sources:
-            link = f" {web_url.rstrip('/')}/notes/{source.note_id}" if web_url else ""
-            lines.append(f"[{source.n}] {source.title}{link}")
-        text += "\n\nSources:\n" + "\n".join(lines)
+            title = html.escape(source.title, quote=False)
+            if web_url:
+                href = html.escape(f"{web_url.rstrip('/')}/notes/{source.note_id}")
+                title = f'<a href="{href}">{title}</a>'
+            lines.append(f"[{source.n}] {title}")
+        text += "\n\n<b>Sources</b>\n" + "\n".join(lines)
     return text
 
 

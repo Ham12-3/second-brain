@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 
 from telegram import Update
+from telegram.constants import ParseMode
 from telegram.ext import (
     Application,
     ApplicationBuilder,
@@ -85,7 +86,9 @@ def build_application(settings: BotSettings, client: BrainOSClient) -> Applicati
         )
         chat_data[CONVERSATION_KEY] = conversation_id
         for reply in replies:
-            await message.reply_text(reply, disable_web_page_preview=True)
+            await message.reply_text(
+                reply, parse_mode=ParseMode.HTML, disable_web_page_preview=True
+            )
 
     async def new(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if context.chat_data is not None:

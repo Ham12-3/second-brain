@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from brainos.ingest.chunking import chunk_markdown, estimate_tokens
-from brainos.ingest.markdown import clean_text, parse_markdown
+from brainos.ingest.markdown import clean_text, first_line_title, parse_markdown
 
 NOTE = """---
 title: Project Atlas
@@ -93,3 +93,17 @@ def test_empty_body_gives_no_chunks() -> None:
 def test_estimate_tokens() -> None:
     assert estimate_tokens("") == 1
     assert estimate_tokens("a" * 400) == 100
+
+
+def test_first_line_title() -> None:
+    assert first_line_title("Idea: build a bird box\nfor the kestrels") == "Idea: build a bird box"
+    assert first_line_title("---\nsource: x\n---\n\n- buy nails") == "buy nails"
+    long = "word " * 40
+    title = first_line_title(long, max_chars=20)
+    assert title is not None and title.endswith("…") and len(title) <= 21
+    assert first_line_title("   \n\n") is None
+
+
+def test_fallback_title_is_used_before_the_path() -> None:
+    note = parse_markdown("just text", "telegram:1:2", fallback_title="Just text")
+    assert note.title == "Just text"

@@ -16,6 +16,13 @@
                   write path · morning brief · weekly review · commitment tracker
 ```
 
+## Capture (Phase 2)
+
+Web Inbox page, Telegram bot and `brainos import` all create inbox items through the API
+(`/capture/text|url|file`) or directly; the API queues a `process_item` job. Links are fetched
+by Claude's web fetch tool and PDFs transcribed by Claude (ADR 0007). The bot is a thin HTTP
+client using `SERVICE_TOKEN` and serves one Telegram chat.
+
 ## Write path (worker; slow and careful)
 
 1. Capture: create `sources` + `items` row (`status=inbox`). `items.content_hash` makes capture

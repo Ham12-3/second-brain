@@ -87,7 +87,20 @@ def clean_text(text: str) -> str:
     return cleaned.strip() + "\n"
 
 
-def parse_markdown(text: str, path: str) -> ParsedNote:
+def first_line_title(text: str, max_chars: int = 80) -> str | None:
+    """A title from the first non-empty line, for captures with no heading or file name."""
+    _, body = _split_frontmatter(clean_text(text))
+    for line in _outside_code(body).splitlines():
+        line = re.sub(r"^[#>*\-\s]+", "", line).strip()
+        if line:
+            if len(line) <= max_chars:
+                return line
+            cut = line[:max_chars].rsplit(" ", 1)[0] or line[:max_chars]
+            return cut.rstrip(" ,.;:") + "…"
+    return None
+
+
+def parse_markdown(text: str, path: str, fallback_title: str | None = None) -> ParsedNote:
     frontmatter, body = _split_frontmatter(clean_text(text))
     body = body.strip() + "\n"
     visible = _outside_code(body)
@@ -95,7 +108,7 @@ def parse_markdown(text: str, path: str) -> ParsedNote:
     title = str(frontmatter.get("title") or "").strip()
     if not title:
         h1 = _H1.search(visible)
-        title = h1.group(1).strip() if h1 else PurePosixPath(path).stem
+        title = h1.group(1).strip() if h1 else (fallback_title or PurePosixPath(path).stem)
 
     occurred_at = _as_datetime(frontmatter.get("date") or frontmatter.get("created"))
 

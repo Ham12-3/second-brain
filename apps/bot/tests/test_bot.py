@@ -153,7 +153,8 @@ async def test_ask_streams_answer_with_sources_and_keeps_conversation() -> None:
         client_with(handler), "Which DB?", None, "http://localhost:3000"
     )
     assert replies == [
-        "You chose Postgres.\n\nSources:\n[1] Atlas decisions http://localhost:3000/notes/n1"
+        "You chose Postgres.\n\n<b>Sources</b>\n"
+        '[1] <a href="http://localhost:3000/notes/n1">Atlas decisions</a>'
     ]
     assert conversation == "c1"
     await handle_ask(client_with(handler), "Why?", conversation, None)
@@ -181,8 +182,18 @@ async def test_ask_handles_errors_and_empty_questions() -> None:
 def test_format_answer_without_web_url_and_without_sources() -> None:
     answer = Answer("Not in your notes.", "c", [])
     assert format_answer(answer, "http://x") == "Not in your notes."
-    with_source = Answer("Yes.", "c", [Source(1, "n1", "Note")])
-    assert format_answer(with_source, None) == "Yes.\n\nSources:\n[1] Note"
+    with_source = Answer("Yes.", "c", [Source(1, "n1", "Q&A <draft>")])
+    assert format_answer(with_source, None) == "Yes.\n\n<b>Sources</b>\n[1] Q&amp;A &lt;draft&gt;"
+
+
+def test_telegram_html_keeps_simple_markdown_and_escapes_the_rest() -> None:
+    from brainos_bot.handlers import to_telegram_html
+
+    assert to_telegram_html("You harvested **14 kg** of *tomatoes*") == (
+        "You harvested <b>14 kg</b> of <i>tomatoes</i>"
+    )
+    assert to_telegram_html("a < b & `x<y`") == "a &lt; b &amp; <code>x&lt;y</code>"
+    assert to_telegram_html("2 * 3 * 4") == "2 * 3 * 4"
 
 
 def test_split_message_respects_the_limit_and_paragraphs() -> None:

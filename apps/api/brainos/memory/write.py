@@ -33,7 +33,7 @@ from brainos.ingest.extractors import (
     PdfReader,
     UrlFetcher,
 )
-from brainos.ingest.markdown import ParsedNote, clean_text, parse_markdown
+from brainos.ingest.markdown import ParsedNote, clean_text, first_line_title, parse_markdown
 from brainos.ingest.summarise import ClaudeSummariser, ExtractiveSummariser, Summariser
 from brainos.logs import redact
 from brainos.memory.embeddings import Embedder, embedding_text, get_embedder
@@ -413,7 +413,10 @@ async def process_item(session: AsyncSession, item_id: uuid.UUID, deps: WriteDep
 
     markdown = await _item_markdown(item, source, deps)
     path = source.external_ref or "untitled.md"
-    parsed = parse_markdown(markdown, path if item.content_type != URL else "page.md")
+    # Files are named by their path; typed captures (web, Telegram) by their first line.
+    is_file = path.lower().endswith((".md", ".markdown", ".txt"))
+    fallback = None if is_file else first_line_title(markdown)
+    parsed = parse_markdown(markdown, path if is_file else "untitled.md", fallback)
     note = await _upsert_note(session, item, source, parsed, deps)
     await _replace_links(session, note, parsed)
     await _replace_chunks(session, note, deps)

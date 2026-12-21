@@ -451,3 +451,31 @@ async def test_blob_keys_cannot_escape_the_store(tmp_path: Path) -> None:
     store = LocalBlobStore(tmp_path)
     with pytest.raises(ValueError):
         await store.read("../secret")
+
+
+async def test_typed_captures_are_titled_by_their_first_line(
+    session: AsyncSession, user: User, tmp_path: Path
+) -> None:
+    from brainos.memory.write import capture_text
+
+    item, _ = await capture_text(
+        session,
+        user_id=user.id,
+        kind=SourceKind.TELEGRAM,
+        text="Idea: build a bird box for the kestrels\n\nNear the shed.",
+        external_ref="telegram:42:7",
+    )
+    note = await process_item(session, item.id, deps_with(tmp_path))
+    assert note.title == "Idea: build a bird box for the kestrels"
+    assert note.source_path == "telegram:42:7"
+
+
+def test_only_transient_errors_are_retried() -> None:
+    import anthropic
+
+    from brainos.jobs.tasks import TRANSIENT_ERRORS
+    from brainos.memory.write import CaptureError
+
+    assert anthropic.RateLimitError in TRANSIENT_ERRORS
+    for permanent in (ExtractionError, CaptureError, ValueError):
+        assert not any(issubclass(permanent, t) for t in TRANSIENT_ERRORS)

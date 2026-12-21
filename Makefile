@@ -34,6 +34,9 @@ import: ## Import a markdown folder: make import dir=~/notes
 eval: ## Retrieval evals (free). Add answers=1 to run the agent + judge (costs money)
 	uv run brainos eval $(if $(answers),--answers,)
 
+bot: ## Run the Telegram bot (long polling)
+	uv run brainos-bot
+
 web: ## Run the web app on :3000
 	cd $(WEB) && pnpm dev
 
@@ -54,4 +57,4 @@ test: ## Run all tests (needs `make up`)
 
 check: lint test ## Everything CI runs
 
-.PHONY: help setup up down migrate migration api worker import eval web lint fmt test check
+.PHONY: help setup up down migrate migration api worker import eval bot web lint fmt test check
