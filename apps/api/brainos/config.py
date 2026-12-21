@@ -59,9 +59,35 @@ class Settings(BaseSettings):
     embedding_dimensions: int = Field(default=1536, gt=0)
     openai_api_key: SecretStr | None = None
 
+    # Agent
+    agent_max_iterations: int = Field(default=8, gt=0)
+    agent_max_tokens: int = Field(default=16000, gt=0)
+    # "default" = the API's server-side refusal fallback; "off" disables it.
+    agent_refusal_fallbacks: Literal["default", "off"] = "default"
+
+    # Ingestion
+    summarise_on_ingest: bool = True
+    chunk_max_tokens: int = Field(default=350, gt=50)
+
+    # Retrieval. All weights live here so evals can sweep them.
+    search_candidates: int = Field(default=40, gt=0)
+    search_rrf_k: int = Field(default=60, gt=0)
+    search_vector_weight: float = 1.0
+    search_keyword_weight: float = 1.0
+    search_recency_weight: float = 0.1
+    search_recency_half_life_days: float = Field(default=180.0, gt=0)
+    search_entity_boost: float = 0.2
+    search_max_chunks_per_note: int = Field(default=2, gt=0)
+    search_rerank: bool = False
+
+    # Evals use their own database, wiped on every run.
+    eval_database_url: PostgresDsn | None = None
+
     # Web auth
     web_password_hash: SecretStr | None = None
     session_secret: SecretStr | None = None
+    session_ttl_hours: int = Field(default=24 * 14, gt=0)
+    api_cors_origins: list[str] = ["http://localhost:3000"]
 
     # Telegram
     telegram_bot_token: SecretStr | None = None
@@ -72,7 +98,7 @@ class Settings(BaseSettings):
     weekly_review_cron: str = "0 18 * * 0"
     commitment_check_cron: str = "0 8 * * *"
 
-    @field_validator("database_url", "test_database_url")
+    @field_validator("database_url", "test_database_url", "eval_database_url")
     @classmethod
     def _require_psycopg_driver(cls, v: PostgresDsn | None) -> PostgresDsn | None:
         # One driver everywhere (SQLAlchemy and the job queue both use psycopg 3).

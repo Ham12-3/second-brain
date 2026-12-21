@@ -16,14 +16,18 @@ from brainos.db.models import User
 from brainos.db.session import Database
 from brainos.security import hash_password
 
-API_DIR = Path(__file__).resolve().parents[1]
-
 
 def _migrate(_: argparse.Namespace) -> int:
-    from alembic import command
-    from alembic.config import Config
+    from brainos.db.migrate import upgrade
 
-    command.upgrade(Config(str(API_DIR / "alembic.ini")), "head")
+    upgrade()
+    return 0
+
+
+def _make_migration(args: argparse.Namespace) -> int:
+    from brainos.db.migrate import make_migration
+
+    make_migration(args.message)
     return 0
 
 
@@ -58,11 +62,96 @@ def _create_user(args: argparse.Namespace) -> int:
     return asyncio.run(_create_user_async(args.email, args.name))
 
 
+async def _import_async(folder: Path, inline: bool) -> int:
+    from brainos.ingest.vault import import_folder
+    from brainos.memory.write import build_write_deps, get_owner
+
+    settings = get_settings()
+    db = Database.from_settings(settings)
+    try:
+        async with db.sessionmaker() as session:
+            owner = await get_owner(session)
+        if inline:
+            report = await import_folder(
+                db.sessionmaker, owner.id, folder, deps=build_write_deps(settings)
+            )
+        else:
+            from brainos.jobs.app import queue
+            from brainos.jobs.tasks import enqueue_process_item
+
+            async with queue.open_async():
+                report = await import_folder(
+                    db.sessionmaker, owner.id, folder, deps=None, enqueue=enqueue_process_item
+                )
+    finally:
+        await db.dispose()
+    print(f"Found {report.found} notes: {report.captured} new, {report.duplicates} unchanged.")
+    if inline:
+        print(f"Processed {report.processed}, failed {len(report.failed)}.")
+        for item_id, error in report.failed:
+            print(f"  failed {item_id}: {error}", file=sys.stderr)
+        return 1 if report.failed else 0
+    print(f"Queued {report.captured} for processing. Run `uv run brainos worker` to process.")
+    return 0
+
+
+def _import(args: argparse.Namespace) -> int:
+    folder = Path(args.folder).expanduser()
+    if not folder.is_dir():
+        print(f"Not a folder: {folder}", file=sys.stderr)
+        return 2
+    return asyncio.run(_import_async(folder, args.inline))
+
+
+async def _worker_async() -> None:
+    from brainos.jobs.app import INGEST_QUEUE, queue
+
+    async with queue.open_async():
+        # One ingest job at a time: concurrent jobs can't see each other's uncommitted notes,
+        # so a link between two notes processed at the same moment would stay unresolved.
+        await queue.run_worker_async(queues=[INGEST_QUEUE], concurrency=1)
+
+
+def _worker(_: argparse.Namespace) -> int:
+    asyncio.run(_worker_async())
+    return 0
+
+
+async def _process_inbox_async() -> int:
+    from brainos.db.enums import ItemStatus
+    from brainos.db.models import Item
+    from brainos.jobs.app import queue
+    from brainos.jobs.tasks import enqueue_process_item
+
+    db = Database.from_settings(get_settings())
+    try:
+        async with db.sessionmaker() as session:
+            ids = list(
+                await session.scalars(
+                    select(Item.id).where(Item.status.in_([ItemStatus.INBOX, ItemStatus.FAILED]))
+                )
+            )
+        async with queue.open_async():
+            for item_id in ids:
+                await enqueue_process_item(item_id)
+    finally:
+        await db.dispose()
+    print(f"Queued {len(ids)} inbox/failed items.")
+    return 0
+
+
+def _process_inbox(_: argparse.Namespace) -> int:
+    return asyncio.run(_process_inbox_async())
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="brainos", description=f"{get_settings().app_name} CLI")
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("migrate", help="Apply database migrations").set_defaults(func=_migrate)
+    p = sub.add_parser("make-migration", help="Autogenerate a migration on the brainos branch")
+    p.add_argument("message")
+    p.set_defaults(func=_make_migration)
     sub.add_parser("hash-password", help="Hash the web password for .env").set_defaults(
         func=_hash_password
     )
@@ -70,6 +159,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--email", required=True)
     p.add_argument("--name")
     p.set_defaults(func=_create_user)
+
+    p = sub.add_parser("import", help="Import a folder of markdown notes")
+    p.add_argument("folder")
+    p.add_argument(
+        "--inline",
+        action="store_true",
+        help="Process now in this process instead of queueing for the worker",
+    )
+    p.set_defaults(func=_import)
+    sub.add_parser("worker", help="Run the background worker").set_defaults(func=_worker)
+    sub.add_parser("process-inbox", help="Re-queue inbox and failed items").set_defaults(
+        func=_process_inbox
+    )
 
     args = parser.parse_args(argv)
     result: int = args.func(args)

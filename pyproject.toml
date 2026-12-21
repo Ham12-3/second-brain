@@ -21,6 +21,7 @@ dev = [
   "httpx>=0.29",
   "ruff>=0.17",
   "mypy>=2.5",
+  "types-pyyaml>=6.0",
 ]
 
 [tool.ruff]
