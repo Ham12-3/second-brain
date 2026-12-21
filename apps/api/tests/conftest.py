@@ -9,29 +9,27 @@ from __future__ import annotations
 
 import os
 from collections.abc import AsyncIterator, Iterator
-from pathlib import Path
 
 import pytest
-from alembic import command
-from alembic.config import Config
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
+from sqlalchemy.ext.asyncio import (
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+    create_async_engine,
+)
 
 from brainos.config import Environment, Settings
-from brainos.db.models import User
+from brainos.db.migrate import reset_database
+from brainos.db.models import EMBEDDING_DIMENSIONS, User
+from brainos.ingest.summarise import ExtractiveSummariser
+from brainos.memory.embeddings import FakeEmbedder
+from brainos.memory.write import WriteDeps
 
-API_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_TEST_DB = "postgresql+psycopg://brainos:brainos@localhost:5433/brainos_test"
 
 
 def _test_db_url() -> str:
     return os.environ.get("TEST_DATABASE_URL", DEFAULT_TEST_DB)
-
-
-def alembic_config(db_url: str) -> Config:
-    cfg = Config(str(API_DIR / "alembic.ini"))
-    cfg.attributes["db_url"] = db_url
-    cfg.attributes["configure_logger"] = False
-    return cfg
 
 
 @pytest.fixture(scope="session")
@@ -42,9 +40,7 @@ def test_db_url() -> str:
 @pytest.fixture(scope="session")
 def migrated_db(test_db_url: str) -> Iterator[str]:
     """Rebuild the test schema from scratch with the real migrations."""
-    cfg = alembic_config(test_db_url)
-    command.downgrade(cfg, "base")
-    command.upgrade(cfg, "head")
+    reset_database(test_db_url)
     yield test_db_url
 
 
@@ -85,3 +81,20 @@ async def user(session: AsyncSession) -> User:
     session.add(u)
     await session.flush()
     return u
+
+
+@pytest.fixture
+async def sessionmaker(session: AsyncSession) -> async_sessionmaker[AsyncSession]:
+    """A session factory sharing the test's rolled-back connection (for code that commits)."""
+    return async_sessionmaker(
+        bind=session.bind, join_transaction_mode="create_savepoint", expire_on_commit=False
+    )
+
+
+@pytest.fixture
+def write_deps() -> WriteDeps:
+    return WriteDeps(
+        embedder=FakeEmbedder(EMBEDDING_DIMENSIONS),
+        summariser=ExtractiveSummariser(),
+        chunk_max_tokens=350,
+    )

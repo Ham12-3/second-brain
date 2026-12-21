@@ -16,11 +16,11 @@ up: ## Start Postgres (docker compose)
 down: ## Stop Postgres (data is kept)
 	docker compose down
 
-migrate: ## Apply database migrations
-	cd $(API) && uv run alembic upgrade head
+migrate: ## Apply database migrations (ours + the job queue's)
+	uv run brainos migrate
 
 migration: ## Autogenerate a migration: make migration m="add foo"
-	cd $(API) && uv run alembic revision --autogenerate -m "$(m)"
+	uv run brainos make-migration "$(m)"
 
 api: ## Run the API with reload on :8000
 	uv run uvicorn brainos.api.app:app --factory --reload --port 8000

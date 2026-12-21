@@ -1,7 +1,7 @@
 """Alembic environment (async, psycopg 3).
 
-The URL comes from `brainos.config`. Override it per run with
-`alembic -x db_url=postgresql+psycopg://... upgrade head` (used by the test suite).
+The URL comes from `brainos.config`. Use `brainos migrate` rather than calling alembic
+directly: it also registers Procrastinate's migration branch (see brainos/db/migrate.py).
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from brainos.config import get_settings
 from brainos.db import models  # noqa: F401  (registers tables)
 from brainos.db.base import Base
+from brainos.db.migrate import include_name
 
 config = context.config
 if config.config_file_name is not None and config.attributes.get("configure_logger", True):
@@ -35,13 +36,19 @@ def run_migrations_offline() -> None:
         target_metadata=target_metadata,
         literal_binds=True,
         compare_type=True,
+        include_name=include_name,
     )
     with context.begin_transaction():
         context.run_migrations()
 
 
 def _run(connection: Connection) -> None:
-    context.configure(connection=connection, target_metadata=target_metadata, compare_type=True)
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        compare_type=True,
+        include_name=include_name,
+    )
     with context.begin_transaction():
         context.run_migrations()
 

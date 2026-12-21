@@ -13,11 +13,14 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from brainos.db.base import Base
 from brainos.db.enums import EntityType, ItemStatus, SourceKind
+from brainos.db.migrate import include_name
 from brainos.db.models import EMBEDDING_DIMENSIONS, Chunk, Entity, Item, Note, Source, User
 
 
 def _diff(conn: Connection) -> list[object]:
-    ctx = MigrationContext.configure(conn, opts={"compare_type": True})
+    ctx = MigrationContext.configure(
+        conn, opts={"compare_type": True, "include_name": include_name}
+    )
     return list(compare_metadata(ctx, Base.metadata))
 
 
