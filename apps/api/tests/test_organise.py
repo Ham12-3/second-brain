@@ -431,3 +431,18 @@ async def test_edit_keeps_revision_locks_para_and_reindexes(
     assert any("blue" in c for c in contents) and not any("green" in c for c in contents)
     hits = await hybrid_search(session, user.id, "paint blue", None)
     assert hits and hits[0].note_id == n.id
+
+
+async def test_names_with_punctuation_resolve_to_one_entity(
+    session: AsyncSession, user: User, write_deps: WriteDeps
+) -> None:
+    a = await note(session, user, write_deps, "a.md", "# A\n\nx")
+    b = await note(session, user, write_deps, "b.md", "# B\n\ny")
+    for n in (a, b):
+        await apply_organised(
+            session,
+            n,
+            organised(entities=[ent("Atlas: Phase 1", "project"), ent("O'Brien & Co.")]),
+            V,
+        )
+    assert sorted(e.name for e in await entities(session)) == ["Atlas: Phase 1", "O'Brien & Co."]

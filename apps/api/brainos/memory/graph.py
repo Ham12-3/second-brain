@@ -163,12 +163,14 @@ class Resolver:
         keys = sorted({normalise(n) for n in names if n.strip()})
         if not keys:
             return None
+        # Query on raw lowercased names too: normalise() drops punctuation the DB keeps.
+        lookups = sorted({*keys, *(n.casefold().strip() for n in names if n.strip())})
         rows = await self.session.scalars(
             select(Entity)
             .where(
                 Entity.user_id == self.user_id,
                 Entity.deleted_at.is_(None),
-                func.lower(Entity.name).in_(keys) | _ALIAS_MATCH.bindparams(keys=keys),
+                func.lower(Entity.name).in_(lookups) | _ALIAS_MATCH.bindparams(keys=lookups),
             )
             .order_by(Entity.created_at, Entity.id)
         )

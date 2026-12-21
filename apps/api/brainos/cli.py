@@ -194,6 +194,32 @@ def _organise(args: argparse.Namespace) -> int:
     return asyncio.run(_organise_async(args.all))
 
 
+async def _export_async(folder: Path) -> int:
+    from brainos.export import ExportError, export_markdown
+    from brainos.memory.write import get_owner
+
+    db = Database.from_settings(get_settings())
+    try:
+        async with db.sessionmaker() as session:
+            owner = await get_owner(session)
+            try:
+                report = await export_markdown(session, owner.id, folder)
+            except ExportError as exc:
+                print(exc, file=sys.stderr)
+                return 2
+    finally:
+        await db.dispose()
+    print(
+        f"Exported {report.written} notes to {report.root}"
+        + (f" (replaced {report.removed} from the last export)" if report.removed else "")
+    )
+    return 0
+
+
+def _export(args: argparse.Namespace) -> int:
+    return asyncio.run(_export_async(Path(args.folder)))
+
+
 def _eval(args: argparse.Namespace) -> int:
     from brainos.evals.runner import run_eval
 
@@ -243,6 +269,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     p = sub.add_parser("organise", help="Organise notes into PARA and the knowledge graph")
     p.add_argument("--all", action="store_true", help="Re-organise every note, not just new ones")
     p.set_defaults(func=_organise)
+
+    p = sub.add_parser("export", help="Export all notes as markdown files in PARA folders")
+    p.add_argument("folder", help="An empty folder, or one a previous export created")
+    p.set_defaults(func=_export)
 
     p = sub.add_parser("eval", help="Run retrieval (and with --answers, answer) evals")
     p.add_argument(
