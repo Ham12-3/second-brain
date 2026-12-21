@@ -430,3 +430,20 @@ async def test_listing_expires_stale_requests(
     assert (await client.get("/approvals", headers=AUTH)).json() == []
     await session.refresh(stale)
     assert stale.status is ApprovalStatus.EXPIRED
+
+
+def test_resolve_command_finds_tools_outside_path(tmp_path: Path) -> None:
+    from brainos.tools.mcp_registry import CommandNotFoundError, resolve_command
+
+    fake = tmp_path / "docker-for-test"
+    fake.write_text("#!/bin/sh\n")
+    fake.chmod(0o755)
+    assert resolve_command("docker-for-test", (tmp_path,)) == str(fake)
+    with pytest.raises(CommandNotFoundError, match="not found"):
+        resolve_command("definitely-not-a-command-xyz", (tmp_path,))
+
+
+async def test_connection_errors_are_reported_per_server(world: FakeWorld) -> None:
+    src = McpToolSource(CONFIGS, InProcessConnector(fake_servers(world), down={"gmail"}))
+    await src.tools()
+    assert src.errors == {"gmail": "ConnectionError: server down"}

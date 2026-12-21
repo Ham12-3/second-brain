@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
+import shutil
 import time
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
@@ -25,6 +27,7 @@ import yaml
 from mcp import Client, StdioServerParameters
 
 from brainos.db.enums import RiskLevel
+from brainos.logs import redact
 from brainos.tools.base import Tool, ToolContext, ToolOutput
 
 log = logging.getLogger(__name__)
@@ -56,6 +59,35 @@ class ServerConfig:
 
 class MissingSecretError(KeyError):
     pass
+
+
+class CommandNotFoundError(FileNotFoundError):
+    pass
+
+
+# Where tools like Docker live when they aren't on PATH (common for apps started outside a
+# login shell: Docker Desktop puts its CLI in ~/.docker/bin or inside the app bundle).
+EXTRA_COMMAND_DIRS = (
+    Path.home() / ".docker" / "bin",
+    Path("/Applications/Docker.app/Contents/Resources/bin"),
+    Path("/usr/local/bin"),
+    Path("/opt/homebrew/bin"),
+)
+
+
+def resolve_command(command: str, extra_dirs: tuple[Path, ...] = EXTRA_COMMAND_DIRS) -> str:
+    """Absolute path of `command`, from PATH or well-known install folders."""
+    found = shutil.which(command)
+    if found:
+        return found
+    for folder in extra_dirs:
+        candidate = folder / command
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    raise CommandNotFoundError(
+        f"'{command}' was not found on PATH or in {', '.join(str(d) for d in extra_dirs)}. "
+        f"Is it installed (and for Docker, is Docker Desktop running)?"
+    )
 
 
 def _expand(value: str, secrets: Mapping[str, str | None]) -> str:
@@ -142,11 +174,24 @@ class DefaultConnector:
                 yield client
         else:
             assert server.command is not None
+            command = resolve_command(server.command)
+            # Put the command's folder on the child's PATH so its helpers (e.g. Docker's
+            # credential helper) resolve too.
+            path = os.pathsep.join([str(Path(command).parent), os.environ.get("PATH", "")])
             params = StdioServerParameters(
-                command=server.command, args=list(server.args), env=dict(server.env) or None
+                command=command, args=list(server.args), env={**server.env, "PATH": path}
             )
             async with Client(params, read_timeout_seconds=CALL_TIMEOUT_SECONDS) as client:
                 yield client
+
+
+def describe_error(exc: BaseException) -> str:
+    """A short, secret-free reason for a failed connection (unwraps exception groups)."""
+    while isinstance(exc, BaseExceptionGroup) and exc.exceptions:
+        exc = exc.exceptions[0]
+    if isinstance(exc, CommandNotFoundError):
+        return str(exc)
+    return redact(f"{type(exc).__name__}: {exc}")[:300]
 
 
 def agent_tool_name(server: str, tool: str) -> str:
@@ -214,6 +259,7 @@ class McpToolSource:
         self.connector = connector
         self._cache: list[Tool] = []
         self._cached_at = 0.0
+        self.errors: dict[str, str] = {}  # last connection error per server, safe to show
 
     async def tools(self, *, refresh: bool = False) -> list[Tool]:
         if (
@@ -223,12 +269,14 @@ class McpToolSource:
         ):
             return self._cache
         tools: list[Tool] = []
+        self.errors = {}
         for server in self.servers.values():
             try:
                 async with self.connector.connect(server) as client:
                     listed = await client.list_tools()
             except Exception as exc:
-                log.warning("MCP server %s unavailable: %s", server.name, type(exc).__name__)
+                self.errors[server.name] = describe_error(exc)
+                log.warning("MCP server %s unavailable: %s", server.name, self.errors[server.name])
                 continue
             for remote in listed.tools:
                 policy = server.tools.get(remote.name)

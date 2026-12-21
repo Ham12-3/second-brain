@@ -265,14 +265,17 @@ async def _mcp_tools_async() -> int:
     print("Configured:", ", ".join(source.servers))
     tools = await source.tools(refresh=True)
     if not tools:
-        print("No tools available: check the servers are reachable and the tool names match.")
+        print("No tools available.")
+        for name, reason in source.errors.items():
+            print(f"  {name}: {reason}")
         return 1
     for tool in sorted(tools, key=lambda t: t.name):
         print(f"  {tool.name:<32} {tool.risk.value:<15} {tool.description[:60]}")
     reached = {t.name.split("__", 1)[0] for t in tools}
     for name in source.servers:
         if name not in reached:
-            print(f"  ({name}: unreachable, or none of its allowed tools exist)")
+            reason = source.errors.get(name, "none of its allowed tools exist on the server")
+            print(f"  ({name}: {reason})")
     return 0
 
 

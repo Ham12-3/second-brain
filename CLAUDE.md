@@ -45,6 +45,7 @@ plain-keyword baseline. Enrichment varies run to run (about ±0.03 MRR): compare
 `answers=1` `pass_rate`, `grounded`, `citation_precision`.
 
 Docker CLI on this Mac lives at `/Applications/Docker.app/Contents/Resources/bin` (not on PATH by default).
+Stdio MCP servers resolve their command via `mcp_registry.resolve_command`, which also checks there.
 
 ## Layout
 

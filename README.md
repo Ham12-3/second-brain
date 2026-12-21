@@ -59,7 +59,10 @@ BrainOS uses Google's official Gmail and Calendar MCP servers with your own OAut
 1. Create a [fine-grained token](https://github.com/settings/personal-access-tokens) with
    read-only **Issues** (and **Metadata**) permission on the repositories you want.
 2. Put it in `.env` as `GITHUB_TOKEN`. Docker must be running: BrainOS starts GitHub's official
-   MCP server (`ghcr.io/github/github-mcp-server`) read-only with only the issues toolset.
+   MCP server (`ghcr.io/github/github-mcp-server`, pinned version) read-only with only the issues
+   toolset. BrainOS finds Docker even when it isn't on your PATH.
+   Fine-grained tokens only see the repositories you picked when creating them; a repository
+   created later needs adding to the token.
 3. `uv run brainos mcp-tools` should list `github__list_issues` and friends.
 
 Anything that would change something outside BrainOS (today: Gmail drafts) waits on the

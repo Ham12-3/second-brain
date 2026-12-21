@@ -55,7 +55,8 @@ servers:
       - GITHUB_READ_ONLY=1
       - -e
       - GITHUB_TOOLSETS=issues
-      - ghcr.io/github/github-mcp-server
+      # Pinned: bump deliberately and re-run `brainos mcp-tools` (tool names/schemas change).
+      - ghcr.io/github/github-mcp-server:v2.4.1
     env:
       GITHUB_PERSONAL_ACCESS_TOKEN: ${GITHUB_TOKEN}
     tools:
