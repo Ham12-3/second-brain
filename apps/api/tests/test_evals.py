@@ -12,6 +12,7 @@ from brainos.db.models import User
 from brainos.evals import runner
 from brainos.evals.metrics import citation_scores, includes_all, mean, recall_at_k, reciprocal_rank
 from brainos.evals.runner import FIXTURE_VAULT, load_questions, run_retrieval, summarise
+from brainos.ingest.summarise import ExtractiveSummariser
 from brainos.ingest.vault import import_folder
 from brainos.memory.search import SearchConfig
 from brainos.memory.write import WriteDeps
@@ -47,8 +48,8 @@ def test_includes_all_and_mean() -> None:
 
 def test_question_set_is_well_formed() -> None:
     questions = load_questions()
-    assert len(questions) == 20
-    assert len({q.id for q in questions}) == 20
+    assert len(questions) == 26
+    assert len({q.id for q in questions}) == 26
     vault_paths = {p.relative_to(FIXTURE_VAULT).as_posix() for p in FIXTURE_VAULT.rglob("*.md")}
     for q in questions:
         missing = (set(q.expected) | set(q.acceptable)) - vault_paths
@@ -61,21 +62,22 @@ async def test_retrieval_does_not_regress_on_fixture_vault(
     sessionmaker: async_sessionmaker[AsyncSession],
     session: AsyncSession,
     user: User,
-    write_deps: WriteDeps,
 ) -> None:
-    """Regression guard with the keyless fake embedder (keyword-like similarity only).
+    """Regression guard for plain keyword search (no embeddings, no Claude enrichment).
 
-    The real number to watch is `brainos eval` with OpenAI embeddings. This catches changes
-    that break ranking outright, and runs in CI without API keys.
+    CI makes no model calls, so it can't enrich. The ordinary questions share words with
+    their notes and must stay near-perfect; the hard-paraphrase questions need enrichment
+    and are measured by `brainos eval`.
     """
-    report = await import_folder(sessionmaker, user.id, FIXTURE_VAULT, deps=write_deps)
+    deps = WriteDeps(embedder=None, summariser=ExtractiveSummariser())
+    report = await import_folder(sessionmaker, user.id, FIXTURE_VAULT, deps=deps)
     assert report.failed == [] and report.processed == 36
 
-    questions = load_questions()
-    results = await run_retrieval(session, user.id, questions, write_deps.embedder, SearchConfig())
+    questions = [q for q in load_questions() if "hard-paraphrase" not in q.tags]
+    results = await run_retrieval(session, user.id, questions, None, SearchConfig())
     summary = summarise(questions, results, None)
     assert summary["recall_at_5"] >= 0.95
-    assert summary["mrr"] >= 0.75
+    assert summary["mrr"] >= 0.78
 
 
 async def test_answer_scoring_with_fake_model_and_judge(

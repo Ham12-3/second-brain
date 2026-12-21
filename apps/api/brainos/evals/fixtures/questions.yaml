@@ -137,3 +137,43 @@
   expected: []
   acceptable: [people/Tom.md]
   tags: [unanswerable, distractor]
+
+# Hard paraphrases: no meaningful word overlap with the answer note, so plain keyword
+# search should struggle. These measure whether enrichment (or embeddings) earn their keep.
+- id: q21
+  question: What should I eat less of to look after my heart?
+  expected: [areas/Health/GP visit 2026-03.md]
+  must_include: [salt]
+  tags: [hard-paraphrase]
+
+- id: q22
+  question: Which antibiotic can't I take?
+  expected: [areas/Health/Allergies.md]
+  must_include: [penicillin]
+  tags: [hard-paraphrase]
+
+- id: q23
+  question: How did we decide to store vectors for similarity lookups?
+  expected: [projects/atlas/Atlas decisions.md]
+  acceptable: [resources/Articles/Hybrid search notes.md, meetings/2026-06-03 Atlas retro.md]
+  must_include: [pgvector]
+  tags: [hard-paraphrase]
+
+- id: q24
+  question: Who looks after privacy compliance at work?
+  expected: [people/Hannah Cole.md]
+  acceptable: [meetings/2026-07-10 Atlas GDPR review.md, projects/atlas/Atlas risks.md, meetings/2026-01-15 Atlas kickoff.md]
+  must_include: [Hannah]
+  tags: [hard-paraphrase, entity]
+
+- id: q25
+  question: What's the plan for my veg patch?
+  expected: [areas/Allotment.md]
+  must_include: [tomatoes]
+  tags: [hard-paraphrase]
+
+- id: q26
+  question: How many nieces and nephews do I have?
+  expected: [people/Tom.md]
+  must_include: [Ada, Leo]
+  tags: [hard-paraphrase]
