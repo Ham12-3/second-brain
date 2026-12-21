@@ -165,9 +165,28 @@ def result_text(result: Any) -> str:
     return "\n".join(parts)
 
 
+def _show(value: Any) -> str:
+    """Human-readable argument value for previews (lists joined, files by name and size)."""
+    if value is None or value == "" or value == []:
+        return "none"
+    if isinstance(value, list):
+        return ", ".join(_show(v) for v in value)
+    if isinstance(value, dict):
+        if "filename" in value:
+            size = len(str(value.get("content", ""))) * 3 // 4
+            return f"{value['filename']} (~{size // 1024} KB)"
+        return json.dumps(value, ensure_ascii=False, default=str)
+    return str(value)
+
+
 class _SafeDict(dict[str, Any]):
     def __missing__(self, key: str) -> str:
-        return f"<{key}: not given>"
+        return "none"
+
+    def __getitem__(self, key: str) -> str:
+        if key not in self:
+            return self.__missing__(key)
+        return _show(super().__getitem__(key))
 
 
 def render_preview(server: str, tool: str, policy: ToolPolicy, args: dict[str, Any]) -> str:

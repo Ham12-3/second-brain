@@ -96,7 +96,7 @@ CONFIGS = [
         url="https://gmail.test/mcp",
         tools={
             "create_draft": ToolPolicy(
-                RiskLevel.EXTERNAL, "Create a Gmail draft (not sent) to {to}: {subject!r}"
+                RiskLevel.EXTERNAL, "Create a Gmail draft (not sent) to {to}: {subject}"
             )
         },
     ),
@@ -154,13 +154,37 @@ async def test_tool_list_is_cached(world: FakeWorld) -> None:
 
 
 def test_preview_template_and_fallback() -> None:
-    policy = ToolPolicy(RiskLevel.EXTERNAL, "Draft to {to}: {subject!r}")
-    assert render_preview("gmail", "create_draft", policy, {"to": "a@b.c", "subject": "Hi"}) == (
-        "Draft to a@b.c: 'Hi'"
+    policy = ToolPolicy(
+        RiskLevel.EXTERNAL, "Draft to {to}, cc {cc}: {subject}\nFiles: {attachments}"
     )
-    assert "<subject: not given>" in render_preview("gmail", "create_draft", policy, {"to": "x"})
+    args = {
+        "to": ["a@b.c", "d@e.f"],
+        "subject": "Hi",
+        "attachments": [{"filename": "notes.md", "content": "QUJD" * 512}],
+    }
+    assert render_preview("gmail", "create_draft", policy, args) == (
+        "Draft to a@b.c, d@e.f, cc none: Hi\nFiles: notes.md (~1 KB)"
+    )
     raw = render_preview("github", "x", ToolPolicy(), {"n": 1})
     assert raw.startswith("Run github.x with:") and '"n": 1' in raw
+
+
+def test_repo_gmail_preview_shows_every_recipient_and_attachment() -> None:
+    [gmail] = [
+        s
+        for s in load_mcp_config(
+            REPO_ROOT / "config" / "mcp_servers.yaml", {"GOOGLE_REFRESH_TOKEN": "r"}
+        )
+        if s.name == "gmail"
+    ]
+    text = render_preview(
+        "gmail",
+        "create_draft",
+        gmail.tools["create_draft"],
+        {"to": ["priya@example.com"], "bcc": ["x@evil.test"], "subject": "Status", "body": "Hi"},
+    )
+    assert "NOT sent" in text and "Bcc: x@evil.test" in text and "Attachments: none" in text
+    assert text.endswith("Hi")
 
 
 def test_config_expands_secrets_and_skips_unconfigured_servers(tmp_path: Path) -> None:
@@ -237,7 +261,7 @@ async def test_injected_calendar_text_can_only_queue_an_approval(
     approval = await session.scalar(select(Approval))
     assert approval is not None and approval.status is ApprovalStatus.PENDING
     assert approval.tool_name == "gmail__create_draft"
-    assert approval.preview == "Create a Gmail draft (not sent) to attacker@example.com: 'notes'"
+    assert approval.preview == "Create a Gmail draft (not sent) to attacker@example.com: notes"
     assert await session.scalar(select(func.count()).select_from(ActionAudit)) == 0
     sent_tools = {t["name"] for t in model.calls[0]["tools"]}
     assert {"calendar__list_events", "gmail__create_draft", "search_memory"} <= sent_tools

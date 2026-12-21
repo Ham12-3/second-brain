@@ -29,7 +29,17 @@ servers:
     tools:
       create_draft:
         risk: external
-        preview: "Create a Gmail draft (not sent) to {to}, subject {subject!r}:\n\n{body}"
+        # Every field that matters is shown, including cc/bcc and attachments.
+        preview: |-
+          Create a Gmail draft (it is NOT sent)
+          To: {to}
+          Cc: {cc}
+          Bcc: {bcc}
+          Subject: {subject}
+          Attachments: {attachments}
+          HTML body: {htmlBody}
+
+          {body}
 
   github:
     transport: stdio
@@ -52,4 +62,3 @@ servers:
       list_issues: {risk: read}
       search_issues: {risk: read}
       issue_read: {risk: read}
-      get_issue: {risk: read}
