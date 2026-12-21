@@ -11,7 +11,7 @@ with your approval.
 Requirements: Docker, Python 3.12 + [uv](https://docs.astral.sh/uv/), Node 24+ and pnpm.
 
 ```bash
-cp .env.example .env      # then fill in keys
+cp .env.example .env      # then set ANTHROPIC_API_KEY (the only AI provider)
 make setup                # uv sync + pnpm install
 make up                   # Postgres + pgvector on localhost:5433
 make migrate

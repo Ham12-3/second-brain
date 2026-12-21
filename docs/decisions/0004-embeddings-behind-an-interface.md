@@ -1,6 +1,6 @@
 # 0004. Embeddings behind an interface, fixed-size column
 
-Date: 2026-12-21 · Status: accepted
+Date: 2026-12-21 · Status: interface accepted; OpenAI provider superseded by ADR 0006
 
 ## Decision
 An `Embedder` interface with an OpenAI implementation (`text-embedding-3-small`, 1536 dims) and a

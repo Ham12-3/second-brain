@@ -25,7 +25,8 @@
 4. Classify into PARA (Phase 3).
 5. Extract entities, facts, tasks, commitments, dates (Phase 3).
 6. Link to existing entities: match name + aliases before creating (Phase 3).
-7. Chunk by heading, embed, store.
+7. Chunk by heading; Claude (FAST_MODEL) writes search terms per chunk (enrichment, ADR 0006);
+   store. Embeddings only if an embedder is configured (none by default).
 8. Conflicting facts: both kept, newer marked `is_current`, older gets `superseded_by_id`.
 
 Capture and processing are separate: `brainos import` captures every file (idempotent on
@@ -36,8 +37,8 @@ the Inbox page with a retry button.
 
 ## Read path (request; fast)
 
-1. Embed the question; vector search (HNSW, cosine) and full-text search over a generated,
-   weighted `tsvector` (title/heading trail weighted A, text B). The keyword query ORs the
+1. Full-text search over a generated, weighted `tsvector` (title/heading trail A, text B,
+   Claude enrichment C), plus vector search (HNSW, cosine) only when an embedder is set. The keyword query ORs the
    question's stemmed words (`websearch_to_tsquery` would AND them, which misses most
    natural-language questions) and ranks with `ts_rank_cd`.
 2. Merge with reciprocal rank fusion (k=60).

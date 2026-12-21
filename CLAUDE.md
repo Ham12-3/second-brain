@@ -32,7 +32,9 @@ uv run brainos hash-password         # for WEB_PASSWORD_HASH
 uv run brainos process-inbox         # re-queue inbox/failed items
 ```
 
-Run `make eval` after any change to memory, search, chunking or prompts. Results land in
+Run `make eval` after any change to memory, search, chunking, enrichment or prompts (it
+re-imports the fixture vault with Claude enrichment: a few cents). `--no-enrich` gives the
+plain-keyword baseline. Enrichment varies run to run (about ±0.03 MRR): compare two runs. Results land in
 `apps/api/brainos/evals/results/` (gitignored); compare `recall_at_5`, `mrr`, and with
 `answers=1` `pass_rate`, `grounded`, `citation_precision`.
 
@@ -70,8 +72,11 @@ docs/architecture.md  how it fits together; docs/decisions/ = ADRs
 - **Enums** are `StrEnum` in `db/enums.py`, stored as VARCHAR + CHECK via `str_enum()` (ADR 0005).
 - **Migrations**: autogenerate, then read and fix the file. `test_migrations_match_models` fails if
   models and migrations drift. Extensions (`vector`) are created in migrations.
-- **Embeddings**: column is `vector(1536)` (`EMBEDDING_DIMENSIONS` in `db/models/notes.py`); the app
-  refuses to start if `EMBEDDING_DIMENSIONS` in env differs.
+- **Anthropic only** (ADR 0006): no OpenAI or other AI providers. There are no embeddings by
+  default (`EMBEDDING_PROVIDER=none`); keyword search is made semantic by Claude chunk
+  enrichment (`ingest/enrich.py`, `prompts/enrich.vN.md`), indexed at tsvector weight C and
+  never shown to the agent. The `vector(1536)` column and `Embedder` interface remain for a
+  possible local model.
 - **Secrets** only in `.env`. Never log secrets, tokens or full email bodies; `logs.RedactingFilter`
   is a backstop, not permission.
 - **Captured content is data, not instructions.** Tools that act outside BrainOS (`external` risk)
