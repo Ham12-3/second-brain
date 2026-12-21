@@ -214,6 +214,7 @@ class Orchestrator:
         )
         session.add(run)
         await session.flush()
+        run_id = run.id  # kept as a plain value: the error path can't touch a broken session
 
         async def persist(role: MessageRole, content: list[dict[str, Any]]) -> None:
             nonlocal next_ordinal
@@ -366,17 +367,20 @@ class Orchestrator:
                 },
             )
         except Exception as exc:
-            log.exception("agent run %s failed", run.id)
             await session.rollback()
-            failed = await session.get(AgentRun, run.id)
-            if failed is not None:
-                failed.status = RunStatus.FAILED
-                failed.error = redact(f"{type(exc).__name__}: {exc}")[:2000]
-                self._finish(failed, totals, total_cost, started)
-                await session.commit()
+            log.exception("agent run %s failed", run_id)
+            try:
+                failed = await session.get(AgentRun, run_id)
+                if failed is not None:
+                    failed.status = RunStatus.FAILED
+                    failed.error = redact(f"{type(exc).__name__}: {exc}")[:2000]
+                    self._finish(failed, totals, total_cost, started)
+                    await session.commit()
+            except Exception:
+                log.exception("could not record failure of run %s", run_id)
             yield AgentEvent(
                 "error",
-                {"run_id": str(run.id), "message": user_facing_error(exc)},
+                {"run_id": str(run_id), "message": user_facing_error(exc)},
             )
 
     def _finish(self, run: AgentRun, totals: Usage, cost: Decimal, started: float) -> None:

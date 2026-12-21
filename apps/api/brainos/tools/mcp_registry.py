@@ -264,6 +264,7 @@ class McpToolSource:
                 wrapped,
                 is_error=bool(result.is_error),
                 summary=f"{label}: {'error' if result.is_error else 'ok'}, {len(text)} chars",
+                data={"raw": truncated},  # unwrapped, for the audit log and approval results
             )
 
         schema = dict(remote.input_schema or {"type": "object", "properties": {}})

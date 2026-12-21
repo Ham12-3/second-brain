@@ -99,11 +99,13 @@ class ToolRegistry:
         if tool is None:
             return ToolOutput(f"Unknown tool: {name}", is_error=True, summary="unknown tool")
 
-        if tool.risk is RiskLevel.EXTERNAL:
-            return await self._request_approval(tool, args, ctx)
-
+        # Each call runs in a savepoint: a tool that hits a database error rolls back only its
+        # own work instead of leaving the whole agent run's transaction unusable.
         try:
-            return await tool.handler(ctx, args)
+            async with ctx.session.begin_nested():
+                if tool.risk is RiskLevel.EXTERNAL:
+                    return await self._request_approval(tool, args, ctx)
+                return await tool.handler(ctx, args)
         except Exception as exc:
             log.exception("tool %s failed", name)
             return ToolOutput(

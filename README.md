@@ -38,6 +38,33 @@ make check                # lint + tests
    with your chat ID; put it in `TELEGRAM_ALLOWED_CHAT_ID` and restart the bot.
 4. Send text, links, PDFs or `.md`/`.txt` files to save them; `/ask <question>` to ask.
 
+## Connecting Google (Gmail drafts, Calendar)
+
+BrainOS uses Google's official Gmail and Calendar MCP servers with your own OAuth client.
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), create or pick a project.
+2. Enable four APIs: **Gmail API**, **Google Calendar API**, **Gmail MCP API**
+   (`gmailmcp.googleapis.com`) and **Calendar MCP API** (`calendarmcp.googleapis.com`).
+3. Google Auth Platform → set up the consent screen (External, add yourself as a test user, or
+   use personal mode), then **Clients → Create client → Desktop app**. Tick
+   **"Use this client for an AI-powered agent"** (requests fail with `invalid token` without it).
+4. Put the client ID and secret in `.env` as `GOOGLE_OAUTH_CLIENT_ID` /
+   `GOOGLE_OAUTH_CLIENT_SECRET`, then run `uv run brainos connect-google` and approve in the
+   browser. It saves `GOOGLE_REFRESH_TOKEN` to `.env`. Scopes: read calendars and events,
+   compose drafts. BrainOS can't send email.
+5. `uv run brainos mcp-tools` should list `calendar__…` and `gmail__create_draft`.
+
+## Connecting GitHub (read issues)
+
+1. Create a [fine-grained token](https://github.com/settings/personal-access-tokens) with
+   read-only **Issues** (and **Metadata**) permission on the repositories you want.
+2. Put it in `.env` as `GITHUB_TOKEN`. Docker must be running: BrainOS starts GitHub's official
+   MCP server (`ghcr.io/github/github-mcp-server`) read-only with only the issues toolset.
+3. `uv run brainos mcp-tools` should list `github__list_issues` and friends.
+
+Anything that would change something outside BrainOS (today: Gmail drafts) waits on the
+**Approvals** page or in Telegram until you approve it.
+
 ## Docs
 
 - [Architecture](docs/architecture.md)
@@ -52,6 +79,6 @@ make check                # lint + tests
 | 1 | Ask my brain: markdown import, hybrid search, cited chat, evals | done |
 | 2 | Capture from anywhere: Telegram, links, PDFs, inbox (voice deferred) | done |
 | 3 | Auto-organise: PARA, entities, commitments, markdown export | done |
-| 4 | Actions with approvals: MCP clients, audit log | next |
-| 5 | Proactive agents: morning brief, weekly review | |
+| 4 | Actions with approvals: MCP clients, audit log | done |
+| 5 | Proactive agents: morning brief, weekly review | next |
 | 6 | Polish: MCP server, cost tracking, deploy | |

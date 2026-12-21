@@ -369,3 +369,32 @@ def test_user_facing_errors_are_actionable_and_safe() -> None:
     assert "rejected the credentials" in user_facing_error(auth)
     assert "sk-ant" not in user_facing_error(auth)
     assert user_facing_error(ValueError("internal detail")) == GENERIC_ERROR
+
+
+async def test_a_tool_database_error_is_contained(
+    session: AsyncSession, user: User, settings: Settings, write_deps: WriteDeps
+) -> None:
+    """Found live: a DB error inside a tool used to poison the run's transaction, and the
+    error handler then crashed, leaving the run 'running' and the chat with no error event."""
+    from sqlalchemy import text
+
+    async def broken(ctx: ToolContext, args: dict[str, Any]) -> ToolOutput:
+        await ctx.session.execute(text("SELECT * FROM table_that_does_not_exist"))
+        return ToolOutput("unreachable")
+
+    tool = Tool(
+        "broken_lookup",
+        "Fails.",
+        {"type": "object", "properties": {}, "additionalProperties": False},
+        RiskLevel.READ,
+        broken,
+    )
+    model = FakeChatModel([tool_call("broken_lookup", {}), plain_answer("Sorry, that failed.")])
+    orch = make_orchestrator(settings, write_deps, model, [tool])
+    events = await collect(orch.run(session, user_id=user.id, question="x", now=NOW))
+    assert events[-1].type == "done"
+    assert events[-1].data["answer"] == "Sorry, that failed."
+    result = model.calls[1]["messages"][-1]["content"][0]
+    assert result["is_error"] is True
+    run = await session.scalar(select(AgentRun))
+    assert run is not None and run.status is RunStatus.SUCCEEDED

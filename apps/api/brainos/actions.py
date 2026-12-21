@@ -110,7 +110,13 @@ async def approve_and_run(
     outcome, summary, error = ActionOutcome.SUCCESS, "", None
     try:
         output = await tool.handler(ctx, dict(approval.arguments))
-        summary = output.content if isinstance(output.content, str) else json.dumps(output.content)
+        raw = (output.data or {}).get("raw")
+        if isinstance(raw, str):
+            summary = raw
+        else:
+            summary = (
+                output.content if isinstance(output.content, str) else json.dumps(output.content)
+            )
         if output.is_error:
             outcome, error = ActionOutcome.FAILURE, redact(summary)[:MAX_RESULT_CHARS]
     except Exception as exc:

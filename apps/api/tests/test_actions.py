@@ -295,7 +295,7 @@ async def test_approve_runs_once_and_audits(
     assert done.status is ApprovalStatus.EXECUTED and done.decided_via is Channel.WEB
     assert world.drafts == [{"to": "priya@example.com", "subject": "Status", "body": "x" * 2000}]
     assert audit.outcome is ActionOutcome.SUCCESS
-    assert audit.result_summary is not None and "Draft created: r-1" in audit.result_summary
+    assert audit.result_summary == "Draft created: r-1"  # raw result, not the model wrapper
     assert audit.arguments_redacted["body"].endswith("… [truncated]")  # no full bodies in logs
     assert len(audit.arguments_redacted["body"]) < 400
 

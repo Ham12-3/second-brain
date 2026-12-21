@@ -9,7 +9,7 @@ second-brain: capture → organise (PARA) → remember → answer with citations
 Memory and retrieval quality come first, so they are tested and evaluated.
 
 Built phase by phase. **Stop at the end of each phase for review**; don't start the next one
-until the user says so. Current phase: **3 (Auto-organise), done, awaiting review.**
+until the user says so. Current phase: **4 (Actions with approvals), done, awaiting review.**
 
 ## Commands
 
@@ -30,6 +30,8 @@ make eval answers=1                  # + agent answers and LLM judge (costs mone
 uv run brainos eval --organise       # + organise the vault and score the organiser (cents)
 uv run brainos organise [--all]      # backfill PARA + knowledge graph for existing notes
 uv run brainos export ~/BrainOS-export   # markdown, one file per note, PARA folders
+uv run brainos connect-google        # one-time Google sign-in (Gmail drafts, Calendar read)
+uv run brainos mcp-tools             # what external tools the agent can use, with risk
 make migration m="describe change"   # autogenerate, then REVIEW the file
 uv run brainos create-user --email you@example.com
 uv run brainos hash-password         # for WEB_PASSWORD_HASH
@@ -56,6 +58,10 @@ apps/api/brainos/     Python package (FastAPI, agent, memory, jobs)
   memory/             write.py (write path), search.py (hybrid search), embeddings.py,
                       organiser.py (Claude call) + graph.py (apply: entities, facts, tasks…)
   export.py           markdown export
+  tools/mcp_registry.py  external MCP tools (allowlist, risk, untrusted wrapping)
+  actions.py          approve/reject + run-once executor + audit (ADR 0009)
+  integrations/       Google OAuth, tool source wiring
+config/mcp_servers.yaml  which external servers/tools exist and their risk levels
   agent/              orchestrator loop, model adapter, pricing, prompts/*.vN.md
   tools/              Tool + ToolRegistry (risk levels), memory tools
   jobs/               Procrastinate app + tasks
@@ -99,6 +105,9 @@ docs/architecture.md  how it fits together; docs/decisions/ = ADRs
 - **Memory tools** return `search_result` blocks with source `note:<uuid>`; a tool_result
   holding search results may hold only search results. Graph tools group facts/promises by
   their source note for the same reason.
+- **External actions** (ADR 0009): a tool that changes anything outside BrainOS must be
+  `risk: external` in `config/mcp_servers.yaml`; it then only ever creates an approval.
+  Never add send/delete/post tools without that. Tool calls run in a DB savepoint.
 - **Graph rules live in code** (`memory/graph.py`, ADR 0008): facts are never deleted (newer
   supersedes), tasks/commitments never deleted, hand-set PARA (`para_locked`) never changed.
   Change the organiser prompt by adding `organise.vN.md` and run `brainos eval --organise`.
