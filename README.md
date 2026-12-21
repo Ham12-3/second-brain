@@ -38,6 +38,21 @@ make check                # lint + tests
    with your chat ID; put it in `TELEGRAM_ALLOWED_CHAT_ID` and restart the bot.
 4. Send text, links, PDFs or `.md`/`.txt` files to save them; `/ask <question>` to ask.
 
+## Briefs
+
+With `make worker` running, BrainOS writes (times in `TIMEZONE`, set in `.env`):
+
+- a **morning brief** on weekdays at 07:30: today's calendar (if Google is connected), promises
+  and tasks due, notes saved since the last brief, anything waiting for you;
+- a **weekly review** on Sundays at 18:00: what you captured, what got done, what is stuck,
+  quiet projects and suggested archive moves;
+- a **promise check** daily at 08:00, only when a promise has newly become due soon or overdue.
+
+Each appears on the **Briefs** page and in Telegram (reply `/ask …` to follow up). Missed runs
+catch up when the worker comes back within a grace window. Write one now with
+`uv run brainos brief morning|weekly|commitments`. The writers can only read: nothing in your
+notes can make them send or change anything.
+
 ## Connecting Google (Gmail drafts, Calendar)
 
 BrainOS uses Google's official Gmail and Calendar MCP servers with your own OAuth client.
@@ -83,5 +98,5 @@ Anything that would change something outside BrainOS (today: Gmail drafts) waits
 | 2 | Capture from anywhere: Telegram, links, PDFs, inbox (voice deferred) | done |
 | 3 | Auto-organise: PARA, entities, commitments, markdown export | done |
 | 4 | Actions with approvals: MCP clients, audit log | done |
-| 5 | Proactive agents: morning brief, weekly review | next |
-| 6 | Polish: MCP server, cost tracking, deploy | |
+| 5 | Proactive agents: morning brief, weekly review, commitment tracker | done |
+| 6 | Polish: MCP server, cost tracking, deploy | next |

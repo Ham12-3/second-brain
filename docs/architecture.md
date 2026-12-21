@@ -68,6 +68,14 @@ Prompt caching: tool definitions and the system prompt are byte-stable (no times
 date goes in the user turn), with cache breakpoints after the system prompt and on the latest
 message. `cache_read_tokens` per step makes cache misses visible.
 
+## Proactive agents (Phase 5, ADR 0010)
+
+A 5-minute worker tick works out which scheduled jobs are due in `TIMEZONE` (with a grace window
+for missed runs) and queues them; each brief is one row per local date. Facts are gathered in
+code and handed to a read-only writer (the orchestrator with its own prompt and only read tools)
+as citable search results. The commitment check is a template, no model. The bot delivers new
+briefs to Telegram; the web Briefs page shows them.
+
 ## Safety model
 
 - Risk levels on every tool: `read` and `write_internal` run freely (the latter logged);

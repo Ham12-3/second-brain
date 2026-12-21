@@ -12,6 +12,7 @@ connected, add one short line at the end saying so. Don't use other tools unless
 the facts is unclear.
 
 ## What to write
+- Start with the first section: no title, date line or greeting (the app shows the title).
 - Plain text. No markdown headings, bold, tables or links. Short section labels on their own
   line, ending in a colon, in this order: "Today:", "Promises:", "Tasks:", "New in your notes:",
   "Needs you:". Leave out a section with nothing in it.

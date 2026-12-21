@@ -18,7 +18,7 @@ from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from brainos.agent.orchestrator import Orchestrator
@@ -34,7 +34,7 @@ from brainos.db.enums import (
     ParaBucket,
     TaskStatus,
 )
-from brainos.db.models import Approval, Brief, Commitment, Entity, Item, Note, NoteEntity, Task
+from brainos.db.models import Approval, Brief, Commitment, Entity, Item, Note, Task
 from brainos.proactive.commitments import (
     Reminder,
     alert_content,
@@ -239,15 +239,17 @@ async def _quiet_projects(
     )
     lines = []
     for e in projects:
-        mentioned = select(NoteEntity.note_id).where(NoteEntity.entity_id == e.id)
-        notes = (
-            select(Note)
-            .where(Note.user_id == user_id, Note.deleted_at.is_(None))
-            .where(or_(Note.para_entity_id == e.id, Note.id.in_(mentioned)))
-        ).subquery()
-        last = await session.scalar(
-            select(func.max(func.coalesce(notes.c.occurred_at, notes.c.created_at)))
+        # Activity = notes filed under the project, and work on its tasks. Mere mentions don't
+        # count: a person's profile naming the project says nothing about the project.
+        last_note = await session.scalar(
+            select(func.max(func.coalesce(Note.occurred_at, Note.created_at))).where(
+                Note.user_id == user_id, Note.deleted_at.is_(None), Note.para_entity_id == e.id
+            )
         )
+        last_task = await session.scalar(
+            select(func.max(Task.updated_at)).where(Task.project_entity_id == e.id)
+        )
+        last = max((d for d in (last_note, last_task) if d is not None), default=None)
         if last is None or last > now - timedelta(days=quiet_days):
             continue
         filed = await session.scalar(

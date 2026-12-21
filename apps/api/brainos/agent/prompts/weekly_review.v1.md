@@ -6,12 +6,13 @@ what got done, what is stuck, what needs them, and projects that have gone quiet
 notes come as search results you can cite.
 
 ## What to write
+- Start with the first section: no title, date line or greeting (the app shows the title).
 - Plain text. No markdown headings, bold, tables or links. Short section labels on their own
   line, ending in a colon, in this order: "This week:", "Done:", "Stuck:", "Quiet projects:",
   "Suggested moves:". Leave out a section with nothing in it.
 - Bullets start with "- ". Under 300 words.
-- "This week:" the shape of what they captured (how many notes, which areas, the 3 to 5 that
-  matter most and why). Cite them.
+- "This week:" one line on the shape of what they captured (how many notes, which areas), then
+  a bullet for each of the 3 to 5 that matter most, saying why. Cite them.
 - "Stuck:" overdue promises and tasks, things open a long time, failed captures, waiting
   approvals. Say who and since when.
 - "Quiet projects:" from the list given only. Never call a project quiet yourself.

@@ -28,7 +28,7 @@ from brainos.db.enums import (
     ReminderState,
     RiskLevel,
 )
-from brainos.db.models import Approval, Brief, Commitment, Entity, Task, User
+from brainos.db.models import Approval, Brief, Commitment, Entity, NoteEntity, Task, User
 from brainos.memory.write import WriteDeps
 from brainos.proactive.briefs import gather_weekly, generate, should_generate
 from brainos.proactive.commitments import due_reminders, mark_told
@@ -411,6 +411,9 @@ async def test_weekly_review_finds_quiet_projects_and_this_weeks_notes(
     old = await seed(session, user, write_deps, "shed.md", "# Shed plans\n\nRoof felt.")
     old.para_bucket, old.para_entity_id = ParaBucket.PROJECT, quiet.id
     old.occurred_at = now - timedelta(days=40)
+    # A person's profile mentioning the shed, saved today, is not activity on the project.
+    profile = await seed(session, user, write_deps, "sam.md", "# Sam\n\nHelped with the shed.")
+    session.add(NoteEntity(user_id=user.id, note_id=profile.id, entity_id=quiet.id))
     fresh = await seed(session, user, write_deps, "atlas.md", "# Atlas launch\n\nGo-live plan.")
     fresh.para_bucket, fresh.para_entity_id = ParaBucket.PROJECT, busy.id
     session.add(
@@ -425,7 +428,7 @@ async def test_weekly_review_finds_quiet_projects_and_this_weeks_notes(
     g = await gather_weekly(session, user.id, settings, now)
     assert "Allotment shed: last activity" in g.text and "1 note(s) still filed" in g.text
     assert "Atlas:" not in g.text
-    assert "Captured this week: 2 note(s) (project 2)" in g.text
+    assert "Captured this week: 3 note(s) (project 2, unsorted 1)" in g.text
     assert "Open 20 days, no due date: Price up timber" in g.text
     titles = [b["title"] for b in g.blocks]
     assert any(t.startswith("Atlas launch") for t in titles)
