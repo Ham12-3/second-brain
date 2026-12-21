@@ -141,3 +141,13 @@ async def test_answer_scoring_with_fake_model_and_judge(
     summary = summarise(questions, [], results)
     assert summary["pass_rate"] == 1.0
     assert summary["abstain_correct"] == 1.0
+
+
+def test_organiser_expectations_reference_real_notes() -> None:
+    from brainos.evals.organise_eval import load_expectations
+
+    spec = load_expectations()
+    vault = {p.relative_to(FIXTURE_VAULT).as_posix() for p in FIXTURE_VAULT.rglob("*.md")}
+    assert set(spec["para"]) == vault  # every note has a PARA expectation
+    for rule in spec["para"].values():
+        assert set(rule["buckets"]) <= {"project", "area", "resource", "archive"}

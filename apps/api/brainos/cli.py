@@ -229,6 +229,7 @@ def _eval(args: argparse.Namespace) -> int:
             answers=args.answers,
             embedder_name=args.embedder,
             enrich=not args.no_enrich,
+            organise=args.organise,
             only=args.only.split(",") if args.only else None,
         )
     )
@@ -287,6 +288,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Import the fixture vault without Claude chunk enrichment (for comparison)",
     )
     p.add_argument("--only", help="Comma-separated question ids, e.g. q01,q02")
+    p.add_argument(
+        "--organise",
+        action="store_true",
+        help="Organise the fixture vault on import and score the organiser (a few cents)",
+    )
     p.set_defaults(func=_eval)
 
     args = parser.parse_args(argv)

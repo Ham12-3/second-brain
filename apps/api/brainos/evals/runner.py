@@ -394,6 +394,7 @@ async def run_eval(
     answers: bool,
     embedder_name: str | None = None,
     enrich: bool = True,
+    organise: bool = False,
     only: list[str] | None = None,
 ) -> tuple[str, Path]:
     """Rebuild the eval DB, import the fixture vault, score, print and save. Returns report."""
@@ -443,10 +444,30 @@ async def run_eval(
             session.add(user)
             await session.commit()
             user_id = user.id
-        deps = WriteDeps(embedder=embedder, summariser=ExtractiveSummariser(), enricher=enricher)
+        organiser = None
+        if organise:
+            from brainos.memory.organiser import ClaudeOrganiser
+
+            organiser = ClaudeOrganiser(
+                anthropic_client(settings),
+                require_model(settings.organiser_model or settings.fast_model, "FAST_MODEL"),
+            )
+            meta["organiser"] = f"{organiser._model} {organiser.prompt.id}"
+        deps = WriteDeps(
+            embedder=embedder,
+            summariser=ExtractiveSummariser(),
+            enricher=enricher,
+            organiser=organiser,
+        )
         report = await import_folder(db.sessionmaker, user_id, FIXTURE_VAULT, deps=deps)
-        if report.failed:
-            raise RuntimeError(f"fixture import failed: {report.failed}")
+        if report.failed or report.organise_failed:
+            raise RuntimeError(f"fixture import failed: {report.failed + report.organise_failed}")
+        organise_score = None
+        if organise:
+            from brainos.evals.organise_eval import score_organiser
+
+            async with db.sessionmaker() as session:
+                organise_score = await score_organiser(session, user_id)
 
         async with db.sessionmaker() as session:
             retrieval = await run_retrieval(
@@ -484,5 +505,13 @@ async def run_eval(
         await db.dispose()
 
     summary = summarise(questions, retrieval, answer_results)
+    if organise_score is not None:
+        summary.update(organise_score.summary())
+        meta["organise_failures"] = organise_score.failures()
     path = save_results(meta, summary, retrieval, answer_results)
-    return format_report(questions, retrieval, answer_results, summary, meta), path
+    report_text = format_report(questions, retrieval, answer_results, summary, meta)
+    if organise_score is not None and organise_score.failures():
+        report_text += "\n\nOrganiser misses:\n" + "\n".join(
+            f"  {line}" for line in organise_score.failures()
+        )
+    return report_text, path

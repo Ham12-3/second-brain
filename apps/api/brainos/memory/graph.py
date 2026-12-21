@@ -87,6 +87,9 @@ _KNOWN_SQL = text(
     WHERE e.user_id = :user_id AND e.deleted_at IS NULL
       AND (
         strpos(:body, lower(e.name)) > 0
+        -- people are often named by first name only ("Marta" for Marta Silva)
+        OR (e.type = 'person' AND length(split_part(e.name, ' ', 1)) > 2
+            AND strpos(:body, lower(split_part(e.name, ' ', 1))) > 0)
         OR EXISTS (
           SELECT 1 FROM unnest(e.aliases) a
           WHERE length(a) > 1 AND strpos(:body, lower(a)) > 0
@@ -110,6 +113,8 @@ async def known_entities_for(
     known: list[KnownEntity] = []
     for entity_id, name, type_, aliases in rows:
         terms = [name, *aliases]
+        if str(type_) == EntityType.PERSON.value and " " in name.strip():
+            terms.append(name.split()[0])
         if not any(re.search(rf"\b{re.escape(t.casefold())}\b", haystack) for t in terms if t):
             continue
         facts = (
@@ -184,6 +189,20 @@ class Resolver:
         same_type = [e for e in matches if type_ is not None and e.type == type_]
         return (same_type or matches)[0]
 
+    async def _unique_first_name(self, first: str) -> Entity | None:
+        """'Marta' -> Marta Silva, but only when exactly one person has that first name."""
+        rows = (
+            await self.session.scalars(
+                select(Entity).where(
+                    Entity.user_id == self.user_id,
+                    Entity.deleted_at.is_(None),
+                    Entity.type == EntityType.PERSON,
+                    func.lower(func.split_part(Entity.name, " ", 1)) == first.casefold(),
+                )
+            )
+        ).all()
+        return rows[0] if len(rows) == 1 else None
+
     async def resolve(
         self,
         name: str,
@@ -201,6 +220,8 @@ class Resolver:
             (self.lookup(a) for a in aliases if self.lookup(a)), None
         )
         entity = cached or await self._find([name, *aliases], type_)
+        if entity is None and type_ is EntityType.PERSON and " " not in name:
+            entity = await self._unique_first_name(name)
         if entity is None:
             entity = Entity(
                 user_id=self.user_id,

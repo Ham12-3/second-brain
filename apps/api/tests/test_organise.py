@@ -446,3 +446,22 @@ async def test_names_with_punctuation_resolve_to_one_entity(
             V,
         )
     assert sorted(e.name for e in await entities(session)) == ["Atlas: Phase 1", "O'Brien & Co."]
+
+
+async def test_first_name_resolves_to_the_only_person_with_it(
+    session: AsyncSession, user: User, write_deps: WriteDeps
+) -> None:
+    a = await note(session, user, write_deps, "a.md", "# A\n\nMet Marta Silva in Porto.")
+    await apply_organised(session, a, organised(entities=[ent("Marta Silva")]), V)
+    b = await note(session, user, write_deps, "b.md", "# B\n\nCall with Marta about logos.")
+    known = await known_entities_for(session, user.id, b.title, b.body)
+    assert [k.name for k in known] == ["Marta Silva"]  # offered to the organiser
+    await apply_organised(session, b, organised(entities=[ent("Marta")]), V)
+    assert [e.name for e in await entities(session)] == ["Marta Silva"]
+
+    # With two people called Sam, a bare "Sam" stays ambiguous and becomes its own entity.
+    c = await note(session, user, write_deps, "c.md", "# C\n\nSam Lee and Sam Park.")
+    await apply_organised(session, c, organised(entities=[ent("Sam Lee"), ent("Sam Park")]), V)
+    d = await note(session, user, write_deps, "d.md", "# D\n\nSam said hi.")
+    await apply_organised(session, d, organised(entities=[ent("Sam")]), V)
+    assert "Sam" in [e.name for e in await entities(session)]
