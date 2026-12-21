@@ -2,7 +2,15 @@ import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 
+import Link from "next/link";
+import { Suspense } from "react";
+
+import { logout } from "@/app/login/actions";
 import { getAppName } from "@/lib/api";
+
+async function AppName() {
+  return (await getAppName()) ?? "Second brain";
+}
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -24,7 +32,26 @@ export async function generateMetadata(): Promise<Metadata> {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
-      <body className="flex min-h-full flex-col">{children}</body>
+      <body className="flex min-h-full flex-col">
+        <header className="border-b">
+          <nav className="mx-auto flex w-full max-w-3xl items-center gap-4 px-6 py-3 text-sm">
+            <Link href="/" className="font-semibold">
+              <Suspense fallback="Second brain">
+                <AppName />
+              </Suspense>
+            </Link>
+            <Link href="/chat" className="text-muted-foreground hover:text-foreground">
+              Chat
+            </Link>
+            <form action={logout} className="ml-auto">
+              <button type="submit" className="text-muted-foreground hover:text-foreground">
+                Sign out
+              </button>
+            </form>
+          </nav>
+        </header>
+        {children}
+      </body>
     </html>
   );
 }
