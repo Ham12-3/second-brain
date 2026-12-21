@@ -1,0 +1,220 @@
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import httpx
+import pytest
+from pydantic import SecretStr
+from telegram.ext import CommandHandler, MessageHandler
+
+from brainos_bot.api import Answer, ApiError, BrainOSClient, Source
+from brainos_bot.config import BotSettings
+from brainos_bot.handlers import (
+    VOICE_REPLY,
+    format_answer,
+    handle_ask,
+    handle_document,
+    handle_text,
+    split_message,
+)
+from brainos_bot.main import build_application
+
+TOKEN = "service-token"
+
+
+def client_with(handler: Any) -> BrainOSClient:
+    return BrainOSClient("http://api.test", TOKEN, transport=httpx.MockTransport(handler))
+
+
+def sse(*events: tuple[str, dict[str, Any]]) -> bytes:
+    return "".join(f"event: {e}\ndata: {json.dumps(d)}\n\n" for e, d in events).encode()
+
+
+async def test_text_is_captured_with_telegram_reference_and_token() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(
+            201,
+            json={
+                "item_id": "i1",
+                "status": "inbox",
+                "content_type": "text/markdown",
+                "created": True,
+            },
+        )
+
+    reply = await handle_text(client_with(handler), "Buy milk", chat_id=42, message_id=7)
+    assert reply == "Saved."
+    request = seen[0]
+    assert request.url.path == "/capture/text"
+    assert request.headers["Authorization"] == f"Bearer {TOKEN}"
+    assert json.loads(request.content) == {
+        "text": "Buy milk",
+        "kind": "telegram",
+        "external_ref": "telegram:42:7",
+    }
+
+
+@pytest.mark.parametrize(
+    ("content_type", "created", "expected"),
+    [
+        ("text/uri-list", True, "Saved the link"),
+        ("application/pdf", True, "Saved the PDF"),
+        ("text/markdown", False, "Already saved."),
+    ],
+)
+async def test_capture_replies(content_type: str, created: bool, expected: str) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            201,
+            json={
+                "item_id": "i",
+                "status": "inbox",
+                "content_type": content_type,
+                "created": created,
+            },
+        )
+
+    assert (await handle_text(client_with(handler), "x", 1, 1)).startswith(expected)
+
+
+async def test_api_errors_are_relayed_politely() -> None:
+    def rejects(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(422, json={"detail": "Only http(s) links can be saved."})
+
+    reply = await handle_text(client_with(rejects), "ftp://x", 1, 1)
+    assert reply == "Couldn't save that: Only http(s) links can be saved."
+
+    def down(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("refused")
+
+    assert "unreachable" in await handle_text(client_with(down), "hi", 1, 1)
+
+    def unauthorised(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, text="nope")
+
+    assert "SERVICE_TOKEN" in await handle_text(client_with(unauthorised), "hi", 1, 1)
+
+
+async def test_documents_are_uploaded_raw_with_filename() -> None:
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(
+            201,
+            json={
+                "item_id": "i",
+                "status": "inbox",
+                "content_type": "application/pdf",
+                "created": True,
+            },
+        )
+
+    reply = await handle_document(client_with(handler), b"%PDF-1.4", "Report Q3.pdf", 8)
+    assert reply.startswith("Saved the PDF")
+    assert seen[0].url.params["filename"] == "Report Q3.pdf"
+    assert seen[0].url.params["kind"] == "telegram"
+    assert seen[0].content == b"%PDF-1.4"
+
+    too_big = await handle_document(client_with(handler), None, "huge.pdf", 25_000_000)
+    assert "20 MB" in too_big
+    assert len(seen) == 1
+
+
+async def test_ask_streams_answer_with_sources_and_keeps_conversation() -> None:
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        bodies.append(json.loads(request.content))
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=sse(
+                ("run", {"run_id": "r", "conversation_id": "c1"}),
+                ("text", {"text": "You chose "}),
+                (
+                    "done",
+                    {
+                        "answer": "You chose Postgres.",
+                        "conversation_id": "c1",
+                        "sources": [
+                            {"n": 1, "note_id": "n1", "title": "Atlas decisions", "cited_texts": []}
+                        ],
+                    },
+                ),
+            ),
+        )
+
+    replies, conversation = await handle_ask(
+        client_with(handler), "Which DB?", None, "http://localhost:3000"
+    )
+    assert replies == [
+        "You chose Postgres.\n\nSources:\n[1] Atlas decisions http://localhost:3000/notes/n1"
+    ]
+    assert conversation == "c1"
+    await handle_ask(client_with(handler), "Why?", conversation, None)
+    assert bodies[1] == {"message": "Why?", "conversation_id": "c1"}
+
+
+async def test_ask_handles_errors_and_empty_questions() -> None:
+    def errors(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=sse(("error", {"message": "No model credentials."})))
+
+    replies, conversation = await handle_ask(client_with(errors), "hi", "c9", None)
+    assert replies == ["Sorry: No model credentials."]
+    assert conversation == "c9"
+    assert (await handle_ask(client_with(errors), "  ", None, None))[0] == [
+        "Usage: /ask <question>"
+    ]
+
+    def cut_off(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=sse(("text", {"text": "partial"})))
+
+    with pytest.raises(ApiError, match="ended early"):
+        await client_with(cut_off).ask("hi")
+
+
+def test_format_answer_without_web_url_and_without_sources() -> None:
+    answer = Answer("Not in your notes.", "c", [])
+    assert format_answer(answer, "http://x") == "Not in your notes."
+    with_source = Answer("Yes.", "c", [Source(1, "n1", "Note")])
+    assert format_answer(with_source, None) == "Yes.\n\nSources:\n[1] Note"
+
+
+def test_split_message_respects_the_limit_and_paragraphs() -> None:
+    text = "\n\n".join(["a" * 30] * 5)
+    parts = split_message(text, limit=70)
+    assert all(len(p) <= 70 for p in parts)
+    assert "".join(parts).replace("\n", "") == "a" * 150
+    assert split_message("b" * 150, limit=70) == ["b" * 70, "b" * 70, "b" * 10]
+
+
+def settings(allowed: int | None) -> BotSettings:
+    return BotSettings(
+        _env_file=None,  # type: ignore[call-arg]
+        telegram_bot_token=SecretStr("123456:TEST-TOKEN"),
+        telegram_allowed_chat_id=allowed,
+        service_token=SecretStr(TOKEN),
+    )
+
+
+def test_without_an_allowed_chat_only_start_is_registered() -> None:
+    app = build_application(settings(None), client_with(lambda r: httpx.Response(500)))
+    handlers = app.handlers[0]
+    assert len(handlers) == 1 and isinstance(handlers[0], CommandHandler)
+
+
+def test_owner_handlers_are_restricted_to_the_allowed_chat() -> None:
+    app = build_application(settings(4242), client_with(lambda r: httpx.Response(500)))
+    handlers = app.handlers[0]
+    assert any(isinstance(h, MessageHandler) for h in handlers)
+    restricted = [h for h in handlers[1:]]
+    assert all("4242" in repr(h.filters) for h in restricted)
+
+
+def test_voice_reply_is_explicit() -> None:
+    assert "aren't supported yet" in VOICE_REPLY

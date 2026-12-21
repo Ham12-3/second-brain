@@ -1,0 +1,21 @@
+[project]
+name = "brainos-bot"
+version = "0.1.0"
+description = "BrainOS Telegram bot: capture and ask, as a thin client of the BrainOS API"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "python-telegram-bot>=22.8",
+  "httpx>=0.28",
+  "pydantic-settings>=2.16",
+]
+
+[project.scripts]
+brainos-bot = "brainos_bot.main:main"
+
+[build-system]
+requires = ["uv_build>=0.13,<0.15"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "brainos_bot"
+module-root = ""

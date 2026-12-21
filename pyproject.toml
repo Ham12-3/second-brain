@@ -3,22 +3,23 @@
 name = "brainos-workspace"
 version = "0.0.0"
 requires-python = ">=3.12,<3.13"
-dependencies = ["brainos"]
+dependencies = ["brainos", "brainos-bot"]
 
 [tool.uv]
 package = false
 
 [tool.uv.workspace]
-members = ["apps/api"]
+members = ["apps/api", "apps/bot"]
 
 [tool.uv.sources]
 brainos = { workspace = true }
+brainos-bot = { workspace = true }
 
 [dependency-groups]
 dev = [
   "pytest>=9.2",
   "pytest-asyncio>=1.5",
-  "httpx>=0.29",
+  "httpx>=0.28",
   "ruff>=0.17",
   "mypy>=2.5",
   "types-pyyaml>=6.0",
@@ -37,17 +38,18 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "apps/api/tests/**" = ["S105", "S106", "S311"]
+"apps/bot/tests/**" = ["S105", "S106"]
 "apps/api/brainos/db/migrations/**" = ["E501"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["brainos"]
+known-first-party = ["brainos", "brainos_bot"]
 
 [tool.mypy]
 python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
-mypy_path = "apps/api"
-packages = ["brainos"]
+mypy_path = "apps/api:apps/bot"
+packages = ["brainos", "brainos_bot"]
 exclude = ["apps/api/brainos/db/migrations/versions/"]
 
 [[tool.mypy.overrides]]
@@ -55,7 +57,7 @@ module = ["pgvector.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
-testpaths = ["apps/api/tests"]
+testpaths = ["apps/api/tests", "apps/bot/tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"

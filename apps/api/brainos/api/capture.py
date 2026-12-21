@@ -41,6 +41,7 @@ _ONLY_URL = re.compile(r"^\s*(https?://\S+)\s*$")
 class CaptureResult(BaseModel):
     item_id: uuid.UUID
     status: ItemStatus
+    content_type: str
     created: bool  # False when the same content was already captured
 
 
@@ -59,7 +60,9 @@ async def _queue(request: Request, item: Item, created: bool) -> CaptureResult:
     if created:
         enqueue: Enqueue = request.app.state.enqueue
         await enqueue(item.id)
-    return CaptureResult(item_id=item.id, status=item.status, created=created)
+    return CaptureResult(
+        item_id=item.id, status=item.status, content_type=item.content_type, created=created
+    )
 
 
 @router.post("/capture/text", response_model=CaptureResult, status_code=201)
@@ -237,4 +240,6 @@ async def retry_item(item_id: uuid.UUID, request: Request, user: CurrentUser) ->
         await session.commit()
     enqueue: Enqueue = request.app.state.enqueue
     await enqueue(item.id)
-    return CaptureResult(item_id=item.id, status=ItemStatus.INBOX, created=False)
+    return CaptureResult(
+        item_id=item.id, status=ItemStatus.INBOX, content_type=item.content_type, created=False
+    )
