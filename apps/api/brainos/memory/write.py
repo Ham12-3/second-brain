@@ -55,7 +55,7 @@ class NoOwnerError(RuntimeError):
 
 async def get_owner(session: AsyncSession) -> User:
     """Single-user mode: the first account created is the owner."""
-    user = await session.scalar(select(User).order_by(User.created_at).limit(1))
+    user = await session.scalar(select(User).order_by(User.created_at, User.id).limit(1))
     if user is None:
         raise NoOwnerError("No user yet. Run: uv run brainos create-user --email you@example.com")
     return user

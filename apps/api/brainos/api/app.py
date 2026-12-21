@@ -4,12 +4,16 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from functools import cache
 
 from fastapi import FastAPI, Request
 from pydantic import BaseModel
 from sqlalchemy import text
 
 from brainos import __version__
+from brainos.agent.orchestrator import Orchestrator
+from brainos.api import auth, chat
+from brainos.api.chat import OrchestratorFactory
 from brainos.config import Settings, get_settings
 from brainos.db.models import EMBEDDING_DIMENSIONS
 from brainos.db.session import Database
@@ -32,9 +36,20 @@ def check_settings(settings: Settings) -> None:
         )
 
 
-def create_app(settings: Settings | None = None, database: Database | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    database: Database | None = None,
+    orchestrator_factory: OrchestratorFactory | None = None,
+) -> FastAPI:
     settings = settings or get_settings()
     check_settings(settings)
+    resolved_settings = settings
+
+    @cache
+    def default_factory() -> Orchestrator:
+        from brainos.agent.factory import build_orchestrator
+
+        return build_orchestrator(resolved_settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
@@ -42,6 +57,7 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
         db = database or Database.from_settings(settings)
         app.state.db = db
         app.state.settings = settings
+        app.state.orchestrator_factory = orchestrator_factory or default_factory
         try:
             yield
         finally:
@@ -49,6 +65,8 @@ def create_app(settings: Settings | None = None, database: Database | None = Non
                 await db.dispose()
 
     app = FastAPI(title=settings.app_name, version=__version__, lifespan=lifespan)
+    app.include_router(auth.router)
+    app.include_router(chat.router)
 
     @app.get("/health", response_model=HealthResponse)
     async def health(request: Request) -> HealthResponse:

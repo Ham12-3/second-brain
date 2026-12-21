@@ -87,7 +87,6 @@ class Settings(BaseSettings):
     web_password_hash: SecretStr | None = None
     session_secret: SecretStr | None = None
     session_ttl_hours: int = Field(default=24 * 14, gt=0)
-    api_cors_origins: list[str] = ["http://localhost:3000"]
 
     # Telegram
     telegram_bot_token: SecretStr | None = None
