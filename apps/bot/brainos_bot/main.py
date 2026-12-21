@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
-from telegram import Update
+from telegram import Bot, InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
 from telegram.ext import (
     Application,
     ApplicationBuilder,
+    CallbackQueryHandler,
     CommandHandler,
     ContextTypes,
     MessageHandler,
@@ -18,20 +20,70 @@ from telegram.ext import (
 from brainos_bot.api import BrainOSClient
 from brainos_bot.config import BotSettings
 from brainos_bot.handlers import (
+    APPROVE_PREFIX,
     HELP,
+    REJECT_PREFIX,
     UNSUPPORTED_REPLY,
     VOICE_REPLY,
+    format_approval,
     handle_ask,
+    handle_decision,
     handle_document,
     handle_text,
+    parse_decision,
 )
 
 log = logging.getLogger("brainos_bot")
 CONVERSATION_KEY = "conversation_id"
 
 
+APPROVAL_POLL_SECONDS = 10
+
+
+async def announce_approvals(bot: Bot, client: BrainOSClient, chat_id: int) -> int:
+    """Send each new pending approval once, with Approve/Reject buttons. Returns how many."""
+    sent = 0
+    for approval in await client.pending_approvals():
+        if approval.get("notified_at"):
+            continue
+        keyboard = InlineKeyboardMarkup(
+            [
+                [
+                    InlineKeyboardButton("Approve", callback_data=APPROVE_PREFIX + approval["id"]),
+                    InlineKeyboardButton("Reject", callback_data=REJECT_PREFIX + approval["id"]),
+                ]
+            ]
+        )
+        await bot.send_message(
+            chat_id, format_approval(approval), parse_mode=ParseMode.HTML, reply_markup=keyboard
+        )
+        await client.mark_notified(approval["id"])
+        sent += 1
+    return sent
+
+
 def build_application(settings: BotSettings, client: BrainOSClient) -> Application:  # type: ignore[type-arg]
-    app = ApplicationBuilder().token(settings.telegram_bot_token.get_secret_value()).build()
+    builder = ApplicationBuilder().token(settings.telegram_bot_token.get_secret_value())
+    owner_chat = settings.telegram_allowed_chat_id
+
+    async def poll_approvals(application: Application) -> None:  # type: ignore[type-arg]
+        while True:
+            try:
+                if owner_chat is not None:
+                    await announce_approvals(application.bot, client, owner_chat)
+            except Exception as exc:  # keep polling; the API may be restarting
+                log.warning("approval poll failed: %s", type(exc).__name__)
+            await asyncio.sleep(APPROVAL_POLL_SECONDS)
+
+    async def post_init(application: Application) -> None:  # type: ignore[type-arg]
+        application.bot_data["poller"] = asyncio.create_task(poll_approvals(application))
+
+    async def post_shutdown(application: Application) -> None:  # type: ignore[type-arg]
+        task = application.bot_data.get("poller")
+        if task is not None:
+            task.cancel()
+
+    app = builder.post_init(post_init).post_shutdown(post_shutdown).build()
     web_url = settings.brainos_web_url
 
     async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -96,6 +148,23 @@ def build_application(settings: BotSettings, client: BrainOSClient) -> Applicati
         if update.effective_message:
             await update.effective_message.reply_text("Started a new conversation.")
 
+    async def decision(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+        query = update.callback_query
+        if query is None or update.effective_chat is None:
+            return
+        if update.effective_chat.id != owner_chat:
+            await query.answer("Not allowed.")
+            return
+        parsed = parse_decision(query.data)
+        if parsed is None:
+            await query.answer()
+            return
+        approval_id, approve = parsed
+        await query.answer("Working…")
+        outcome = await handle_decision(client, approval_id, approve)
+        original = query.message.text if query.message and hasattr(query.message, "text") else ""
+        await query.edit_message_text(f"{original}\n\n{outcome}"[:4000])
+
     async def on_error(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
         log.error("bot error: %s", type(context.error).__name__)
 
@@ -109,6 +178,7 @@ def build_application(settings: BotSettings, client: BrainOSClient) -> Applicati
         app.add_handler(MessageHandler(owner & filters.Document.ALL, document))
         app.add_handler(MessageHandler(owner & (filters.VOICE | filters.AUDIO), voice))
         app.add_handler(MessageHandler(owner & filters.ATTACHMENT, unsupported))
+        app.add_handler(CallbackQueryHandler(decision))
     app.add_error_handler(on_error)
     return app
 

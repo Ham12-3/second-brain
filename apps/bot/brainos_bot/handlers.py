@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import re
+from typing import Any
 
 from brainos_bot.api import PDF_TYPE, URL_TYPE, Answer, ApiError, BrainOSClient
 
@@ -108,3 +109,55 @@ async def handle_ask(
     except ApiError as exc:
         return [f"Sorry: {exc}"], conversation_id
     return split_message(format_answer(answer, web_url)), answer.conversation_id
+
+
+APPROVE_PREFIX = "ap:"
+REJECT_PREFIX = "rj:"
+MAX_PREVIEW = 3000
+
+
+def tool_label(name: str) -> str:
+    server, _, tool = name.partition("__")
+    if not tool:
+        return name.replace("_", " ")
+    return f"{server.capitalize()} · {tool.replace('_', ' ')}"
+
+
+def format_approval(approval: dict[str, Any]) -> str:
+    """Telegram HTML for an approval request: what will happen, exactly."""
+    preview = approval["preview"]
+    if len(preview) > MAX_PREVIEW:
+        preview = preview[:MAX_PREVIEW] + "… (see the web app for the rest)"
+    return (
+        f"<b>Approval needed: {html.escape(tool_label(approval['tool_name']))}</b>\n\n"
+        f"<pre>{html.escape(preview)}</pre>\n"
+        "Nothing happens unless you approve."
+    )
+
+
+def parse_decision(data: str | None) -> tuple[str, bool] | None:
+    if not data:
+        return None
+    if data.startswith(APPROVE_PREFIX):
+        return data[len(APPROVE_PREFIX) :], True
+    if data.startswith(REJECT_PREFIX):
+        return data[len(REJECT_PREFIX) :], False
+    return None
+
+
+async def handle_decision(client: BrainOSClient, approval_id: str, approve: bool) -> str:
+    """Decide via the API and describe the outcome (plain text)."""
+    try:
+        result = await client.decide(approval_id, approve)
+    except ApiError as exc:
+        return f"Couldn't do that: {exc}"
+    status = result.get("status")
+    audit = result.get("audit") or {}
+    if status == "rejected":
+        return "Rejected. Nothing was done."
+    if status == "executed":
+        summary = (audit.get("result_summary") or "done").strip()
+        return f"Approved and done: {summary[:500]}"
+    if status == "failed":
+        return f"Approved, but it failed: {(audit.get('error') or 'unknown error')[:500]}"
+    return f"Status: {status}"

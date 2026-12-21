@@ -223,9 +223,113 @@ def test_owner_handlers_are_restricted_to_the_allowed_chat() -> None:
     app = build_application(settings(4242), client_with(lambda r: httpx.Response(500)))
     handlers = app.handlers[0]
     assert any(isinstance(h, MessageHandler) for h in handlers)
-    restricted = [h for h in handlers[1:]]
+    # Button presses (CallbackQueryHandler) check the chat id inside the handler instead.
+    restricted = [h for h in handlers[1:] if isinstance(h, (MessageHandler, CommandHandler))]
     assert all("4242" in repr(h.filters) for h in restricted)
 
 
 def test_voice_reply_is_explicit() -> None:
     assert "aren't supported yet" in VOICE_REPLY
+
+
+# --- approvals ---------------------------------------------------------------------------------
+
+APPROVAL = {
+    "id": "11111111-1111-1111-1111-111111111111",
+    "tool_name": "gmail__create_draft",
+    "preview": "Create a Gmail draft (not sent) to <priya@example.com>: 'Status'",
+    "notified_at": None,
+}
+
+
+def test_format_approval_escapes_and_explains() -> None:
+    from brainos_bot.handlers import format_approval
+
+    text = format_approval(APPROVAL)
+    assert text.startswith("<b>Approval needed: Gmail · create draft</b>")
+    assert "&lt;priya@example.com&gt;" in text
+    assert "Nothing happens unless you approve." in text
+    long = format_approval({**APPROVAL, "preview": "x" * 5000})
+    assert len(long) < 3300 and "see the web app" in long
+
+
+def test_parse_decision() -> None:
+    from brainos_bot.handlers import parse_decision
+
+    assert parse_decision("ap:abc") == ("abc", True)
+    assert parse_decision("rj:abc") == ("abc", False)
+    assert parse_decision("zz:abc") is None and parse_decision(None) is None
+
+
+@pytest.mark.parametrize(
+    ("status_code", "body", "expected"),
+    [
+        (
+            200,
+            {"status": "executed", "audit": {"result_summary": "Draft created: r-1"}},
+            "Approved and done: Draft created: r-1",
+        ),
+        (
+            200,
+            {"status": "failed", "audit": {"error": "403 from Google"}},
+            "Approved, but it failed: 403 from Google",
+        ),
+        (200, {"status": "rejected", "audit": None}, "Rejected. Nothing was done."),
+        (
+            409,
+            {"detail": "This request is already expired."},
+            "Couldn't do that: This request is already expired.",
+        ),
+    ],
+)
+async def test_handle_decision_reports_the_outcome(
+    status_code: int, body: dict[str, Any], expected: str
+) -> None:
+    from brainos_bot.handlers import handle_decision
+
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(status_code, json=body)
+
+    approve = body.get("status") != "rejected"
+    assert await handle_decision(client_with(handler), "abc", approve) == expected
+    assert seen[0].url.path == f"/approvals/abc/{'approve' if approve else 'reject'}"
+    assert json.loads(seen[0].content) == {"via": "telegram"}
+
+
+async def test_each_pending_approval_is_announced_once() -> None:
+    from brainos_bot.main import announce_approvals
+
+    notified: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(
+                200, json=[APPROVAL, {**APPROVAL, "id": "already", "notified_at": "2026-12-21"}]
+            )
+        notified.append(request.url.path)
+        return httpx.Response(200, json={})
+
+    class FakeBot:
+        def __init__(self) -> None:
+            self.sent: list[dict[str, Any]] = []
+
+        async def send_message(self, chat_id: int, text: str, **kwargs: Any) -> None:
+            self.sent.append({"chat_id": chat_id, "text": text, **kwargs})
+
+    bot = FakeBot()
+    count = await announce_approvals(bot, client_with(handler), 4242)  # type: ignore[arg-type]
+    assert count == 1
+    assert bot.sent[0]["chat_id"] == 4242
+    buttons = bot.sent[0]["reply_markup"].inline_keyboard[0]
+    assert [b.callback_data for b in buttons] == [f"ap:{APPROVAL['id']}", f"rj:{APPROVAL['id']}"]
+    assert notified == [f"/approvals/{APPROVAL['id']}/notified"]
+
+
+def test_decision_buttons_are_registered_for_the_owner() -> None:
+    from telegram.ext import CallbackQueryHandler
+
+    app = build_application(settings(4242), client_with(lambda r: httpx.Response(500)))
+    assert any(isinstance(h, CallbackQueryHandler) for h in app.handlers[0])

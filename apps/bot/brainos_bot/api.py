@@ -81,6 +81,23 @@ class BrainOSClient:
         )
         return Captured(result["item_id"], result["content_type"], result["created"])
 
+    async def pending_approvals(self) -> list[dict[str, Any]]:
+        try:
+            response = await self._http.get("/approvals", params={"status": "pending"})
+        except httpx.TransportError as exc:
+            raise ApiError("BrainOS is unreachable right now.") from exc
+        if response.status_code >= 400:
+            raise ApiError(_detail(response))
+        data: list[dict[str, Any]] = response.json()
+        return data
+
+    async def mark_notified(self, approval_id: str) -> None:
+        await self._post(f"/approvals/{approval_id}/notified")
+
+    async def decide(self, approval_id: str, approve: bool) -> dict[str, Any]:
+        action = "approve" if approve else "reject"
+        return await self._post(f"/approvals/{approval_id}/{action}", json={"via": "telegram"})
+
     async def ask(self, question: str, conversation_id: str | None = None) -> Answer:
         payload = {"message": question, "conversation_id": conversation_id}
         try:
