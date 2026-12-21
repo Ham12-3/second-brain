@@ -7,6 +7,7 @@ from datetime import datetime
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
+    Boolean,
     Computed,
     DateTime,
     ForeignKey,
@@ -66,6 +67,10 @@ class Note(IdMixin, UserOwnedMixin, TimestampMixin, SoftDeleteMixin, Base):
     # When the content happened / was written (frontmatter date), as opposed to created_at.
     occurred_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     revision: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    # Set when the user chose the PARA bucket by hand; the organiser then leaves it alone.
+    para_locked: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    organised_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    organiser_version: Mapped[str | None] = mapped_column(String(64))
 
     __table_args__ = (
         Index(
