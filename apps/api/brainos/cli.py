@@ -88,6 +88,8 @@ async def _import_async(folder: Path, inline: bool) -> int:
     print(f"Found {report.found} notes: {report.captured} new, {report.duplicates} unchanged.")
     if inline:
         print(f"Processed {report.processed}, failed {len(report.failed)}.")
+        if report.organised or report.organise_failed:
+            print(f"Organised {report.organised}, failed {len(report.organise_failed)}.")
         for item_id, error in report.failed:
             print(f"  failed {item_id}: {error}", file=sys.stderr)
         return 1 if report.failed else 0
@@ -144,6 +146,54 @@ def _process_inbox(_: argparse.Namespace) -> int:
     return asyncio.run(_process_inbox_async())
 
 
+async def _organise_async(all_notes: bool) -> int:
+    from sqlalchemy import func
+
+    from brainos.db.models import Note
+    from brainos.memory.organise import organise_note
+    from brainos.memory.write import build_write_deps, get_owner
+
+    settings = get_settings()
+    deps = build_write_deps(settings)
+    if deps.organiser is None:
+        print("Organising needs FAST_MODEL (or ORGANISER_MODEL) and ORGANISE_ON_INGEST=true.")
+        return 2
+    db = Database.from_settings(settings)
+    done = failed = 0
+    try:
+        async with db.sessionmaker() as session:
+            owner = await get_owner(session)
+            query = select(Note.id).where(Note.user_id == owner.id, Note.deleted_at.is_(None))
+            if not all_notes:
+                query = query.where(Note.organised_at.is_(None))
+            ids = list(
+                await session.scalars(
+                    query.order_by(func.coalesce(Note.occurred_at, Note.created_at), Note.id)
+                )
+            )
+        print(f"Organising {len(ids)} notes…")
+        for note_id in ids:
+            async with db.sessionmaker() as session:
+                try:
+                    report = await organise_note(session, note_id, deps.organiser)
+                    await session.commit()
+                    done += 1
+                    if report and report.skipped:
+                        print(f"  {note_id}: skipped {len(report.skipped)} item(s)")
+                except Exception as exc:
+                    await session.rollback()
+                    failed += 1
+                    print(f"  failed {note_id}: {type(exc).__name__}: {exc}", file=sys.stderr)
+    finally:
+        await db.dispose()
+    print(f"Organised {done}, failed {failed}.")
+    return 1 if failed else 0
+
+
+def _organise(args: argparse.Namespace) -> int:
+    return asyncio.run(_organise_async(args.all))
+
+
 def _eval(args: argparse.Namespace) -> int:
     from brainos.evals.runner import run_eval
 
@@ -189,6 +239,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     sub.add_parser("process-inbox", help="Re-queue inbox and failed items").set_defaults(
         func=_process_inbox
     )
+
+    p = sub.add_parser("organise", help="Organise notes into PARA and the knowledge graph")
+    p.add_argument("--all", action="store_true", help="Re-organise every note, not just new ones")
+    p.set_defaults(func=_organise)
 
     p = sub.add_parser("eval", help="Run retrieval (and with --answers, answer) evals")
     p.add_argument(

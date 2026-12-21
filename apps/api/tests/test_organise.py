@@ -362,3 +362,72 @@ async def test_claude_organiser_uses_structured_output_and_parses() -> None:
     refused = StubMessages(StubMessage([], stop_reason="refusal"))
     organiser = ClaudeOrganiser(type("C", (), {"messages": refused})(), "m")  # type: ignore[arg-type]
     assert await organiser.organise(NoteInput("x", "y", None)) is None
+
+
+@dataclass
+class FakeOrganiser:
+    """Puts every note in project 'Atlas' and records the context it was given."""
+
+    seen: list[NoteInput] = field(default_factory=list)
+
+    async def organise(self, note_input: NoteInput) -> Organised:
+        self.seen.append(note_input)
+        return organised(
+            para={"bucket": "project", "ref": "Atlas"},
+            entities=[ent("Priya Shah", aliases=["Priya"])],
+        )
+
+
+async def test_inline_import_organises_each_note_with_growing_context(
+    tmp_path: Any,
+    sessionmaker: Any,
+    session: AsyncSession,
+    user: User,
+    write_deps: WriteDeps,
+) -> None:
+    from dataclasses import replace
+
+    from brainos.ingest.vault import import_folder
+
+    (tmp_path / "a.md").write_text("# A\n\nPriya Shah kicked off Atlas.")
+    (tmp_path / "b.md").write_text("# B\n\nPriya signed off the budget.")
+    fake = FakeOrganiser()
+    deps = replace(write_deps, organiser=fake)  # type: ignore[arg-type]
+    report = await import_folder(sessionmaker, user.id, tmp_path, deps=deps)
+    assert (report.processed, report.organised, report.organise_failed) == (2, 2, [])
+    # The second note sees what the first one created.
+    assert [k.name for k in fake.seen[1].known_entities] == ["Priya Shah"]
+    assert fake.seen[1].para_refs == ["Atlas"]
+    assert [e.name for e in await entities(session)] == ["Atlas", "Priya Shah"]
+
+
+async def test_edit_keeps_revision_locks_para_and_reindexes(
+    session: AsyncSession, user: User, write_deps: WriteDeps
+) -> None:
+    from brainos.db.enums import EditedBy
+    from brainos.db.models import Chunk, NoteRevision
+    from brainos.memory.search import hybrid_search
+    from brainos.memory.write import edit_note, reindex_note
+
+    n = await note(session, user, write_deps, "e.md", "# Shed\n\nPaint it green.")
+    unchanged = await edit_note(session, n, title="Shed", body=n.body)
+    assert unchanged is False and n.revision == 1
+
+    changed = await edit_note(
+        session,
+        n,
+        body="Paint it blue.\n\nSee [[Garden]].",
+        para_bucket=ParaBucket.AREA,
+        para_ref="Home",
+    )
+    assert changed is True and n.revision == 2
+    assert (n.para_bucket, n.para_ref, n.para_locked) == (ParaBucket.AREA, "Home", True)
+    revision = await session.scalar(select(NoteRevision).where(NoteRevision.note_id == n.id))
+    assert revision is not None and "green" in revision.body
+    assert revision.edited_by is EditedBy.USER
+
+    await reindex_note(session, n, write_deps)
+    contents = (await session.scalars(select(Chunk.content).where(Chunk.note_id == n.id))).all()
+    assert any("blue" in c for c in contents) and not any("green" in c for c in contents)
+    hits = await hybrid_search(session, user.id, "paint blue", None)
+    assert hits and hits[0].note_id == n.id

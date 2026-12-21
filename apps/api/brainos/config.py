@@ -68,6 +68,10 @@ class Settings(BaseSettings):
     summarise_on_ingest: bool = True
     # Claude (FAST_MODEL) writes a context line and search terms per chunk for keyword search.
     enrich_on_ingest: bool = True
+    # After a note is filed, classify it into PARA and extract entities, facts, tasks,
+    # commitments and episodes. ORGANISER_MODEL defaults to FAST_MODEL.
+    organise_on_ingest: bool = True
+    organiser_model: str | None = None
     chunk_max_tokens: int = Field(default=350, gt=50)
 
     # Retrieval. All weights live here so evals can sweep them.

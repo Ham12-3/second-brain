@@ -11,6 +11,7 @@ from pathlib import Path
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from brainos.db.enums import SourceKind
+from brainos.memory.organise import organise_note
 from brainos.memory.write import WriteDeps, capture_text, mark_failed, process_item
 
 SKIP_DIRS = {".obsidian", ".trash", ".git", "node_modules", ".stfolder"}
@@ -23,6 +24,8 @@ class ImportReport:
     duplicates: int = 0
     processed: int = 0
     failed: list[tuple[str, str]] = field(default_factory=list)
+    organised: int = 0
+    organise_failed: list[tuple[str, str]] = field(default_factory=list)
     item_ids: list[uuid.UUID] = field(default_factory=list)
 
 
@@ -78,12 +81,23 @@ async def import_folder(
         await capture_folder(session, user_id, root, report)
         await session.commit()
 
+    note_ids: list[uuid.UUID] = []
     for item_id in report.item_ids:
         if enqueue is not None:
             await enqueue(item_id)
             continue
         assert deps is not None
-        await process_one(sessionmaker, item_id, deps, report)
+        note_id = await process_one(sessionmaker, item_id, deps, report)
+        if note_id is not None:
+            note_ids.append(note_id)
+    # Organise after everything is filed, one note at a time, so entities resolve consistently.
+    if deps is not None and deps.organiser is not None:
+        for note_id in note_ids:
+            try:
+                await organise_one(sessionmaker, note_id, deps)
+                report.organised += 1
+            except Exception as exc:
+                report.organise_failed.append((str(note_id), f"{type(exc).__name__}: {exc}"))
     return report
 
 
@@ -92,14 +106,18 @@ async def process_one(
     item_id: uuid.UUID,
     deps: WriteDeps,
     report: ImportReport | None = None,
-) -> None:
-    """Process one item in its own transaction; record failure without losing the item."""
+) -> uuid.UUID | None:
+    """Process one item in its own transaction; record failure without losing the item.
+
+    Returns the note id on success (None when the failure was recorded in `report`)."""
     async with sessionmaker() as session:
         try:
-            await process_item(session, item_id, deps)
+            note = await process_item(session, item_id, deps)
+            note_id = note.id
             await session.commit()
             if report is not None:
                 report.processed += 1
+            return note_id
         except Exception as exc:
             await session.rollback()
             async with sessionmaker() as failure_session:
@@ -108,3 +126,14 @@ async def process_one(
             if report is None:
                 raise
             report.failed.append((str(item_id), f"{type(exc).__name__}: {exc}"))
+            return None
+
+
+async def organise_one(
+    sessionmaker: async_sessionmaker[AsyncSession], note_id: uuid.UUID, deps: WriteDeps
+) -> None:
+    if deps.organiser is None:
+        return
+    async with sessionmaker() as session:
+        await organise_note(session, note_id, deps.organiser)
+        await session.commit()

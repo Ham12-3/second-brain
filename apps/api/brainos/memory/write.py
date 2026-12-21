@@ -22,7 +22,7 @@ from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from brainos.config import Settings
-from brainos.db.enums import EditedBy, ItemStatus, SourceKind
+from brainos.db.enums import EditedBy, ItemStatus, ParaBucket, SourceKind
 from brainos.db.models import Chunk, Item, Note, NoteLink, NoteRevision, Source, User
 from brainos.ingest.chunking import chunk_markdown
 from brainos.ingest.enrich import ClaudeEnricher, Enricher, NoEnricher
@@ -37,6 +37,7 @@ from brainos.ingest.markdown import ParsedNote, clean_text, first_line_title, pa
 from brainos.ingest.summarise import ClaudeSummariser, ExtractiveSummariser, Summariser
 from brainos.logs import redact
 from brainos.memory.embeddings import Embedder, embedding_text, get_embedder
+from brainos.memory.organiser import ClaudeOrganiser, Organiser
 from brainos.storage import LocalBlobStore
 
 MARKDOWN = "text/markdown"
@@ -60,6 +61,7 @@ class WriteDeps:
     url_fetcher: UrlFetcher | None = None
     pdf_reader: PdfReader | None = None
     blobs: LocalBlobStore | None = None
+    organiser: Organiser | None = None
 
 
 def build_write_deps(settings: Settings) -> WriteDeps:
@@ -67,6 +69,7 @@ def build_write_deps(settings: Settings) -> WriteDeps:
     enricher: Enricher = NoEnricher()
     url_fetcher: UrlFetcher | None = None
     pdf_reader: PdfReader | None = None
+    organiser: Organiser | None = None
     if settings.fast_model:
         from brainos.agent.llm_client import anthropic_client
 
@@ -77,6 +80,8 @@ def build_write_deps(settings: Settings) -> WriteDeps:
             enricher = ClaudeEnricher(client, settings.fast_model)
         url_fetcher = ClaudeUrlFetcher(client, settings.fast_model, settings.url_max_content_tokens)
         pdf_reader = ClaudePdfReader(client, settings.fast_model, settings.pdf_max_pages)
+        if settings.organise_on_ingest:
+            organiser = ClaudeOrganiser(client, settings.organiser_model or settings.fast_model)
     return WriteDeps(
         embedder=get_embedder(settings),
         summariser=summariser,
@@ -85,6 +90,7 @@ def build_write_deps(settings: Settings) -> WriteDeps:
         url_fetcher=url_fetcher,
         pdf_reader=pdf_reader,
         blobs=LocalBlobStore(settings.blob_dir),
+        organiser=organiser,
     )
 
 
@@ -440,3 +446,55 @@ async def mark_failed(session: AsyncSession, item_id: uuid.UUID, error: BaseExce
             attempts=Item.attempts + 1,
         )
     )
+
+
+async def reindex_note(session: AsyncSession, note: Note, deps: WriteDeps) -> None:
+    """Rebuild a note's links and chunks from its current body (after an edit)."""
+    parsed = parse_markdown(note.body, note.source_path or "untitled.md", note.title)
+    await _replace_links(session, note, parsed)
+    await _replace_chunks(session, note, deps)
+
+
+async def edit_note(
+    session: AsyncSession,
+    note: Note,
+    *,
+    title: str | None = None,
+    body: str | None = None,
+    para_bucket: ParaBucket | None = None,
+    para_ref: str | None = None,
+) -> bool:
+    """Apply a user edit, keeping the previous version. Returns True if the text changed
+    (the caller should then re-index and re-organise the note)."""
+    text_changed = (title is not None and title.strip() != note.title) or (
+        body is not None and clean_text(body) != clean_text(note.body)
+    )
+    para_changed = para_bucket is not None or para_ref is not None
+    if not text_changed and not para_changed:
+        return False
+    session.add(
+        NoteRevision(
+            user_id=note.user_id,
+            note_id=note.id,
+            revision=note.revision,
+            title=note.title,
+            body=note.body,
+            summary=note.summary,
+            para_bucket=note.para_bucket,
+            edited_by=EditedBy.USER,
+        )
+    )
+    note.revision += 1
+    if title is not None and title.strip():
+        note.title = title.strip()
+        note.slug = slugify(note.title)
+    if body is not None:
+        note.body = clean_text(body)
+    if para_bucket is not None:
+        note.para_bucket = para_bucket
+        note.para_locked = True  # the organiser leaves a hand-set bucket alone
+    if para_ref is not None:
+        note.para_ref = para_ref.strip() or None
+        note.para_locked = True
+    await session.flush()
+    return text_changed
