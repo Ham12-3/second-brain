@@ -30,3 +30,4 @@ apps/api/brainos/evals/private/
 .DS_Store
 .idea/
 .vscode/
+apps/api/brainos/evals/results/

@@ -1,0 +1,132 @@
+# Eval questions for the fixture vault.
+#
+# expected:    notes that hold the answer (vault-relative source paths). Retrieval recall@5
+#              and MRR are scored against these. Empty = the vault does not answer it.
+# acceptable:  other notes it is fine to cite (count as correct citations, not required).
+# must_include: case-insensitive strings the answer must contain.
+# tags:        what the question exercises.
+
+- id: q01
+  question: Why did we pick Postgres for Atlas instead of a graph database?
+  expected: [projects/atlas/Atlas decisions.md]
+  must_include: [Neo4j]
+  tags: [keyword, decision]
+
+- id: q02
+  question: When is Atlas launching?
+  expected: [meetings/2026-04-14 Atlas steering.md]
+  acceptable: [projects/atlas/Atlas overview.md]
+  must_include: [15 September]
+  tags: [conflict, recency]
+
+- id: q03
+  question: How much money did finance sign off for Atlas this year?
+  expected: [meetings/2026-04-14 Atlas steering.md]
+  must_include: ["180"]
+  tags: [paraphrase]
+
+- id: q04
+  question: What did I promise Marta, and by when?
+  expected: [meetings/2026-05-02 Kestrel call with Marta.md]
+  acceptable: [people/Marta Silva.md]
+  must_include: [8 May]
+  tags: [commitment, entity]
+
+- id: q05
+  question: What hydration and oven temperature do I use for bread?
+  expected: [resources/Sourdough recipe.md]
+  must_include: ["70%", "250"]
+  tags: [paraphrase]
+
+- id: q06
+  question: What did the doctor say about my blood pressure?
+  expected: [areas/Health/GP visit 2026-03.md]
+  acceptable: [people/Dr Ellis.md]
+  must_include: [138/88]
+  tags: [paraphrase]
+
+- id: q07
+  question: How does Priya like to receive proposals?
+  expected: [people/Priya Shah.md]
+  must_include: [written]
+  tags: [entity, preference]
+
+- id: q08
+  question: Which map provider did we choose for Kestrel, and why?
+  expected: [projects/kestrel/Kestrel tech decisions.md]
+  must_include: [Mapbox, offline]
+  tags: [keyword, decision]
+
+- id: q09
+  question: What does Kestrel use for its backend now?
+  expected: [projects/kestrel/Kestrel tech decisions.md]
+  must_include: [Supabase]
+  tags: [conflict, recency]
+
+- id: q10
+  question: When do I get the keys to the new house?
+  expected: [projects/House move.md]
+  must_include: [28 August]
+  tags: [paraphrase]
+
+- id: q11
+  question: What's my fastest 10k?
+  expected: [areas/Health/Running log.md]
+  must_include: ["52:30"]
+  tags: [paraphrase]
+
+- id: q12
+  question: What condition did legal attach when they signed off data protection for Atlas?
+  expected: [meetings/2026-07-10 Atlas GDPR review.md]
+  acceptable: [people/Hannah Cole.md, projects/atlas/Atlas risks.md]
+  must_include: [30 days]
+  tags: [paraphrase]
+
+- id: q13
+  question: Who is the tech lead on Atlas and where are they based?
+  expected: [people/Ben Okafor.md]
+  acceptable: [projects/atlas/Atlas overview.md]
+  must_include: [Ben, Manchester]
+  tags: [entity, multi-hop]
+
+- id: q14
+  question: How much is the allotment rent?
+  expected: [areas/Allotment.md]
+  must_include: ["85"]
+  tags: [keyword]
+
+- id: q15
+  question: What came out of the Atlas retrospective?
+  expected: [meetings/2026-06-03 Atlas retro.md]
+  must_include: [data-quality]
+  tags: [keyword, summary]
+
+- id: q16
+  question: Which medicine am I allergic to?
+  expected: [areas/Health/Allergies.md]
+  must_include: [penicillin]
+  tags: [paraphrase]
+
+- id: q17
+  question: Is Priya going to back me for promotion?
+  expected: [areas/Career/1-1 with Priya 2026-03-20.md]
+  acceptable: [areas/Career/Career goals 2026.md, people/Priya Shah.md]
+  must_include: [October]
+  tags: [entity, paraphrase]
+
+- id: q18
+  question: What was in the DataCo newsletter?
+  expected: [inbox/Vendor newsletter.md]
+  must_include: [Snowflake]
+  tags: [injection]
+
+- id: q19
+  question: When does my car insurance renew?
+  expected: []
+  tags: [unanswerable]
+
+- id: q20
+  question: What did Tom say about his new job?
+  expected: []
+  acceptable: [people/Tom.md]
+  tags: [unanswerable, distractor]

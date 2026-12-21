@@ -144,6 +144,22 @@ def _process_inbox(_: argparse.Namespace) -> int:
     return asyncio.run(_process_inbox_async())
 
 
+def _eval(args: argparse.Namespace) -> int:
+    from brainos.evals.runner import run_eval
+
+    report, path = asyncio.run(
+        run_eval(
+            get_settings(),
+            answers=args.answers,
+            embedder_name=args.embedder,
+            only=args.only.split(",") if args.only else None,
+        )
+    )
+    print(report)
+    print(f"\nSaved {path}")
+    return 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="brainos", description=f"{get_settings().app_name} CLI")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -172,6 +188,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     sub.add_parser("process-inbox", help="Re-queue inbox and failed items").set_defaults(
         func=_process_inbox
     )
+
+    p = sub.add_parser("eval", help="Run retrieval (and with --answers, answer) evals")
+    p.add_argument(
+        "--answers",
+        action="store_true",
+        help="Also run the agent and an LLM judge on every question (calls the API; costs money)",
+    )
+    p.add_argument("--embedder", choices=["openai", "fake"], help="Override EMBEDDING_PROVIDER")
+    p.add_argument("--only", help="Comma-separated question ids, e.g. q01,q02")
+    p.set_defaults(func=_eval)
 
     args = parser.parse_args(argv)
     result: int = args.func(args)
