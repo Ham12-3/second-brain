@@ -66,10 +66,14 @@ async def client_for(
                 embedder=FakeEmbedder(settings.embedding_dimensions),
             )
 
+        async def no_queue(item_id: object) -> None:
+            return None
+
         app = create_app(
             settings,
             database=SharedDb(sessionmaker, engine),  # type: ignore[arg-type]
             orchestrator_factory=factory,
+            enqueue=no_queue,  # type: ignore[arg-type]
         )
         ctx = app.router.lifespan_context(app)
         await ctx.__aenter__()

@@ -96,6 +96,17 @@ async def current_user(
 ) -> User:
     settings = _settings(request)
     token = (authorization or "").removeprefix("Bearer ").strip()
+    if (
+        token
+        and settings.service_token is not None
+        and hmac.compare_digest(token.encode(), settings.service_token.get_secret_value().encode())
+    ):
+        # Trusted service (the Telegram bot): acts as the owner.
+        async with request.app.state.db.sessionmaker() as session:
+            try:
+                return await get_owner(session)
+            except NoOwnerError as exc:
+                raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
     user_id = verify_token(settings, token) if token else None
     if user_id is None:
         raise HTTPException(

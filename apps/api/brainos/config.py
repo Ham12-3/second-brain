@@ -84,6 +84,15 @@ class Settings(BaseSettings):
     search_fts_weights: tuple[float, float, float, float] = (0.1, 0.2, 0.4, 1.0)
     search_rerank: bool = False
 
+    # Capture (Phase 2)
+    blob_dir: Path = REPO_ROOT / "data" / "blobs"  # uploaded files; object storage in production
+    max_upload_mb: int = Field(default=20, gt=0)
+    pdf_max_pages: int = Field(default=100, gt=0)
+    url_max_content_tokens: int = Field(default=60_000, gt=1000)
+    # Shared secret the Telegram bot (and other trusted services) use to call the API as the
+    # owner. Long and random; rotate by changing it in both places.
+    service_token: SecretStr | None = None
+
     # Evals use their own database, wiped on every run.
     eval_database_url: PostgresDsn | None = None
 
@@ -127,6 +136,7 @@ class Settings(BaseSettings):
             self.web_password_hash,
             self.session_secret,
             self.telegram_bot_token,
+            self.service_token,
         ]
         values = [s.get_secret_value() for s in secrets if s is not None]
         if self.database_url.hosts():

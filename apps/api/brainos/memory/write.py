@@ -15,7 +15,9 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
 from typing import Any
+from urllib.parse import urlsplit
 
+import yaml
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,10 +26,29 @@ from brainos.db.enums import EditedBy, ItemStatus, SourceKind
 from brainos.db.models import Chunk, Item, Note, NoteLink, NoteRevision, Source, User
 from brainos.ingest.chunking import chunk_markdown
 from brainos.ingest.enrich import ClaudeEnricher, Enricher, NoEnricher
+from brainos.ingest.extractors import (
+    ClaudePdfReader,
+    ClaudeUrlFetcher,
+    ExtractionError,
+    PdfReader,
+    UrlFetcher,
+)
 from brainos.ingest.markdown import ParsedNote, clean_text, parse_markdown
 from brainos.ingest.summarise import ClaudeSummariser, ExtractiveSummariser, Summariser
 from brainos.logs import redact
 from brainos.memory.embeddings import Embedder, embedding_text, get_embedder
+from brainos.storage import LocalBlobStore
+
+MARKDOWN = "text/markdown"
+PLAIN_TEXT = "text/plain"
+URL = "text/uri-list"
+PDF = "application/pdf"
+TEXT_TYPES = {MARKDOWN, PLAIN_TEXT}
+MAX_URL_LENGTH = 250  # web fetch limit
+
+
+class CaptureError(ValueError):
+    """Bad input at capture time; the message is safe to show the user."""
 
 
 @dataclass(frozen=True)
@@ -36,12 +57,17 @@ class WriteDeps:
     summariser: Summariser
     enricher: Enricher = field(default_factory=NoEnricher)
     chunk_max_tokens: int = 350
+    url_fetcher: UrlFetcher | None = None
+    pdf_reader: PdfReader | None = None
+    blobs: LocalBlobStore | None = None
 
 
 def build_write_deps(settings: Settings) -> WriteDeps:
     summariser: Summariser = ExtractiveSummariser()
     enricher: Enricher = NoEnricher()
-    if settings.fast_model and (settings.summarise_on_ingest or settings.enrich_on_ingest):
+    url_fetcher: UrlFetcher | None = None
+    pdf_reader: PdfReader | None = None
+    if settings.fast_model:
         from brainos.agent.llm_client import anthropic_client
 
         client = anthropic_client(settings)
@@ -49,11 +75,16 @@ def build_write_deps(settings: Settings) -> WriteDeps:
             summariser = ClaudeSummariser(client, settings.fast_model)
         if settings.enrich_on_ingest:
             enricher = ClaudeEnricher(client, settings.fast_model)
+        url_fetcher = ClaudeUrlFetcher(client, settings.fast_model, settings.url_max_content_tokens)
+        pdf_reader = ClaudePdfReader(client, settings.fast_model, settings.pdf_max_pages)
     return WriteDeps(
         embedder=get_embedder(settings),
         summariser=summariser,
         enricher=enricher,
         chunk_max_tokens=settings.chunk_max_tokens,
+        url_fetcher=url_fetcher,
+        pdf_reader=pdf_reader,
+        blobs=LocalBlobStore(settings.blob_dir),
     )
 
 
@@ -109,6 +140,139 @@ async def capture_text(
     session.add(item)
     await session.flush()
     return item, True
+
+
+def validate_url(url: str) -> str:
+    url = url.strip()
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        raise CaptureError("Only http(s) links can be saved.")
+    if len(url) > MAX_URL_LENGTH:
+        raise CaptureError(f"Links longer than {MAX_URL_LENGTH} characters can't be fetched.")
+    return url
+
+
+async def capture_url(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    kind: SourceKind,
+    url: str,
+    metadata: dict[str, Any] | None = None,
+) -> tuple[Item, bool]:
+    url = validate_url(url)
+    return await capture_text(
+        session,
+        user_id=user_id,
+        kind=kind,
+        text=url,
+        external_ref=url,
+        content_type=URL,
+        metadata=metadata,
+    )
+
+
+async def capture_file(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    kind: SourceKind,
+    data: bytes,
+    filename: str,
+    blobs: LocalBlobStore,
+    metadata: dict[str, Any] | None = None,
+) -> tuple[Item, bool]:
+    """Store an uploaded file. PDFs go to blob storage; text and markdown are stored inline."""
+    name = PurePosixPath(filename.replace("\\", "/")).name or "upload"
+    suffix = PurePosixPath(name).suffix.lower()
+    digest = LocalBlobStore.digest(data)
+    # A unique path per content, so two different files with the same name don't collide.
+    external_ref = f"uploads/{digest[:12]}-{name}"
+    meta = {"filename": name, "size": len(data), **(metadata or {})}
+
+    if suffix in (".md", ".markdown", ".txt"):
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise CaptureError("Text files must be UTF-8.") from exc
+        return await capture_text(
+            session,
+            user_id=user_id,
+            kind=kind,
+            text=text,
+            external_ref=external_ref,
+            content_type=MARKDOWN if suffix != ".txt" else PLAIN_TEXT,
+            metadata=meta,
+        )
+    if suffix != ".pdf" and not data.startswith(b"%PDF"):
+        raise CaptureError("Only PDF, markdown and text files can be saved for now.")
+    if not data.startswith(b"%PDF"):
+        raise CaptureError("That file is not a valid PDF.")
+
+    existing = await session.scalar(
+        select(Item).where(Item.user_id == user_id, Item.content_hash == digest)
+    )
+    if existing is not None:
+        return existing, False
+    key = await blobs.save(data, "pdf")
+    source = Source(user_id=user_id, kind=kind, external_ref=external_ref, metadata_=meta)
+    session.add(source)
+    await session.flush()
+    item = Item(
+        user_id=user_id,
+        source_id=source.id,
+        content_type=PDF,
+        blob_path=key,
+        content_hash=digest,
+    )
+    session.add(item)
+    await session.flush()
+    return item, True
+
+
+def compose_markdown(
+    body: str, *, title: str | None, source_url: str | None, date: datetime | None
+) -> str:
+    """Markdown with frontmatter for content that didn't start as a note."""
+    front: dict[str, str] = {}
+    if title:
+        front["title"] = title.strip()
+    if source_url:
+        front["source"] = source_url
+    if date:
+        front["date"] = date.date().isoformat()
+    header = (
+        f"---\n{yaml.safe_dump(front, allow_unicode=True, sort_keys=False)}---\n\n" if front else ""
+    )
+    return header + body.strip() + "\n"
+
+
+async def _item_markdown(item: Item, source: Source, deps: WriteDeps) -> str:
+    """The markdown the write path should parse for this item."""
+    if item.content_type in TEXT_TYPES:
+        return item.raw_text or ""
+    if item.content_type == URL:
+        if deps.url_fetcher is None:
+            raise ExtractionError("Link fetching is not configured (FAST_MODEL is not set).")
+        url = item.raw_text or ""
+        doc = await deps.url_fetcher.fetch(url)
+        if doc.pdf_bytes is not None:
+            if deps.pdf_reader is None or deps.blobs is None:
+                raise ExtractionError("PDF reading is not configured.")
+            item.blob_path = await deps.blobs.save(doc.pdf_bytes, "pdf")
+            pdf = await deps.pdf_reader.read(doc.pdf_bytes, doc.title)
+            return compose_markdown(pdf.markdown, title=None, source_url=url, date=doc.fetched_at)
+        return compose_markdown(
+            doc.markdown, title=doc.title or url, source_url=url, date=doc.fetched_at
+        )
+    if item.content_type == PDF:
+        if deps.pdf_reader is None or deps.blobs is None or item.blob_path is None:
+            raise ExtractionError("PDF reading is not configured.")
+        data = await deps.blobs.read(item.blob_path)
+        filename = (source.metadata_ or {}).get("filename")
+        doc = await deps.pdf_reader.read(data, filename)
+        return compose_markdown(doc.markdown, title=None, source_url=None, date=None)
+    raise ExtractionError(f"Unsupported content type: {item.content_type}")
 
 
 async def _upsert_note(
@@ -247,7 +411,9 @@ async def process_item(session: AsyncSession, item_id: uuid.UUID, deps: WriteDep
     item.attempts += 1
     await session.flush()
 
-    parsed = parse_markdown(item.raw_text or "", source.external_ref or "untitled.md")
+    markdown = await _item_markdown(item, source, deps)
+    path = source.external_ref or "untitled.md"
+    parsed = parse_markdown(markdown, path if item.content_type != URL else "page.md")
     note = await _upsert_note(session, item, source, parsed, deps)
     await _replace_links(session, note, parsed)
     await _replace_chunks(session, note, deps)

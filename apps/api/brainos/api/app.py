@@ -12,12 +12,14 @@ from sqlalchemy import text
 
 from brainos import __version__
 from brainos.agent.orchestrator import Orchestrator
-from brainos.api import auth, chat
+from brainos.api import auth, capture, chat
+from brainos.api.capture import Enqueue
 from brainos.api.chat import OrchestratorFactory
 from brainos.config import Settings, get_settings
 from brainos.db.models import EMBEDDING_DIMENSIONS
 from brainos.db.session import Database
 from brainos.logs import configure_logging
+from brainos.storage import LocalBlobStore
 
 
 class HealthResponse(BaseModel):
@@ -40,6 +42,7 @@ def create_app(
     settings: Settings | None = None,
     database: Database | None = None,
     orchestrator_factory: OrchestratorFactory | None = None,
+    enqueue: Enqueue | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     check_settings(settings)
@@ -58,8 +61,19 @@ def create_app(
         app.state.db = db
         app.state.settings = settings
         app.state.orchestrator_factory = orchestrator_factory or default_factory
+        app.state.blobs = LocalBlobStore(settings.blob_dir)
         try:
-            yield
+            if enqueue is not None:
+                app.state.enqueue = enqueue
+                yield
+            else:
+                # Captures are processed by the worker: the API only queues jobs.
+                from brainos.jobs.app import queue
+                from brainos.jobs.tasks import enqueue_process_item
+
+                async with queue.open_async():
+                    app.state.enqueue = enqueue_process_item
+                    yield
         finally:
             if database is None:
                 await db.dispose()
@@ -67,6 +81,7 @@ def create_app(
     app = FastAPI(title=settings.app_name, version=__version__, lifespan=lifespan)
     app.include_router(auth.router)
     app.include_router(chat.router)
+    app.include_router(capture.router)
 
     @app.get("/health", response_model=HealthResponse)
     async def health(request: Request) -> HealthResponse:
