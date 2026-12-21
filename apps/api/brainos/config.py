@@ -121,6 +121,15 @@ class Settings(BaseSettings):
     morning_brief_cron: str = "30 7 * * 1-5"
     weekly_review_cron: str = "0 18 * * 0"
     commitment_check_cron: str = "0 8 * * *"
+    scheduled_jobs_enabled: bool = True
+    # A run missed (worker down, laptop asleep) still happens if the worker is back within this.
+    morning_brief_grace_hours: float = Field(default=3, ge=0)
+    weekly_review_grace_hours: float = Field(default=12, ge=0)
+    commitment_check_grace_hours: float = Field(default=12, ge=0)
+    commitment_due_soon_days: int = Field(default=2, ge=0)
+    quiet_project_days: int = Field(default=21, gt=0)
+    # External servers whose read tools the brief writers may use (e.g. today's calendar).
+    brief_tool_servers: list[str] = ["calendar"]
 
     @field_validator("database_url", "test_database_url", "eval_database_url")
     @classmethod
@@ -139,6 +148,15 @@ class Settings(BaseSettings):
             ZoneInfo(v)
         except (ZoneInfoNotFoundError, ValueError) as exc:
             raise ValueError(f"unknown timezone: {v}") from exc
+        return v
+
+    @field_validator("morning_brief_cron", "weekly_review_cron", "commitment_check_cron")
+    @classmethod
+    def _valid_cron(cls, v: str) -> str:
+        from croniter import croniter
+
+        if not croniter.is_valid(v):
+            raise ValueError(f"not a valid cron expression: {v!r}")
         return v
 
     def mcp_secrets(self) -> dict[str, str | None]:

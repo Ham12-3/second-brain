@@ -17,5 +17,6 @@ export const config = {
     "/inbox/:path*",
     "/entities/:path*",
     "/approvals/:path*",
+    "/briefs/:path*",
   ],
 };

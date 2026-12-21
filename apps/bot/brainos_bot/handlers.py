@@ -6,7 +6,7 @@ import html
 import re
 from typing import Any
 
-from brainos_bot.api import PDF_TYPE, URL_TYPE, Answer, ApiError, BrainOSClient
+from brainos_bot.api import PDF_TYPE, URL_TYPE, Answer, ApiError, BrainOSClient, Source
 
 TELEGRAM_MAX_TEXT = 4096
 TELEGRAM_MAX_DOWNLOAD = 20_000_000  # bots can't download larger files
@@ -77,6 +77,20 @@ def format_answer(answer: Answer, web_url: str | None) -> str:
                 title = f'<a href="{href}">{title}</a>'
             lines.append(f"[{source.n}] {title}")
         text += "\n\n<b>Sources</b>\n" + "\n".join(lines)
+    return text
+
+
+def format_brief(brief: dict[str, Any], web_url: str | None) -> str:
+    """A brief as Telegram HTML: bold title, the text, then its sources."""
+    answer = Answer(
+        text=str(brief.get("body") or ""),
+        conversation_id=brief.get("conversation_id"),
+        sources=[Source(s["n"], s["note_id"], s["title"]) for s in brief.get("sources") or []],
+    )
+    title = html.escape(str(brief.get("title") or "Brief"), quote=False)
+    text = f"<b>{title}</b>\n\n{format_answer(answer, web_url)}"
+    if brief.get("conversation_id"):
+        text += "\n\n<i>Reply with /ask to ask about this.</i>"
     return text
 
 

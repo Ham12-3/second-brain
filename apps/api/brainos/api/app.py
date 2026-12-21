@@ -12,7 +12,8 @@ from sqlalchemy import text
 
 from brainos import __version__
 from brainos.agent.orchestrator import Orchestrator
-from brainos.api import approvals, auth, capture, chat, library
+from brainos.api import approvals, auth, briefs, capture, chat, library
+from brainos.api.briefs import EnqueueBrief
 from brainos.api.capture import Enqueue
 from brainos.api.chat import OrchestratorFactory
 from brainos.api.library import Reindex
@@ -45,6 +46,10 @@ async def _no_reindex(note_id: object) -> None:
     return None
 
 
+async def _no_brief(user_id: object, run: object) -> None:
+    return None
+
+
 def create_app(
     settings: Settings | None = None,
     database: Database | None = None,
@@ -52,6 +57,7 @@ def create_app(
     enqueue: Enqueue | None = None,
     reindex: Reindex | None = None,
     tool_source: ToolSource | None = None,
+    enqueue_brief: EnqueueBrief | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     check_settings(settings)
@@ -76,15 +82,23 @@ def create_app(
             if enqueue is not None:
                 app.state.enqueue = enqueue
                 app.state.reindex = reindex or _no_reindex
+                app.state.enqueue_brief = enqueue_brief or _no_brief
                 yield
             else:
                 # Captures and edits are processed by the worker: the API only queues jobs.
                 from brainos.jobs.app import queue
-                from brainos.jobs.tasks import enqueue_process_item, enqueue_reindex_note
+                from brainos.jobs.tasks import (
+                    enqueue_brief as queue_brief,
+                )
+                from brainos.jobs.tasks import (
+                    enqueue_process_item,
+                    enqueue_reindex_note,
+                )
 
                 async with queue.open_async():
                     app.state.enqueue = enqueue_process_item
                     app.state.reindex = reindex or enqueue_reindex_note
+                    app.state.enqueue_brief = enqueue_brief or queue_brief
                     yield
         finally:
             if database is None:
@@ -96,6 +110,7 @@ def create_app(
     app.include_router(capture.router)
     app.include_router(library.router)
     app.include_router(approvals.router)
+    app.include_router(briefs.router)
 
     @app.get("/health", response_model=HealthResponse)
     async def health(request: Request) -> HealthResponse:

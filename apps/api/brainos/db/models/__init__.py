@@ -18,6 +18,7 @@ from brainos.db.models.graph import (
     NoteEntity,
 )
 from brainos.db.models.notes import EMBEDDING_DIMENSIONS, Chunk, Note, NoteLink, NoteRevision
+from brainos.db.models.proactive import Brief
 from brainos.db.models.work import Commitment, Preference, Task
 
 __all__ = [
@@ -26,6 +27,7 @@ __all__ = [
     "AgentRun",
     "AgentStep",
     "Approval",
+    "Brief",
     "Chunk",
     "Commitment",
     "Conversation",

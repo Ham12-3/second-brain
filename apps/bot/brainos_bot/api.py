@@ -91,6 +91,24 @@ class BrainOSClient:
         data: list[dict[str, Any]] = response.json()
         return data
 
+    async def undelivered_briefs(self) -> list[dict[str, Any]]:
+        try:
+            response = await self._http.get("/briefs", params={"undelivered": "true"})
+        except httpx.TransportError as exc:
+            raise ApiError("BrainOS is unreachable right now.") from exc
+        if response.status_code >= 400:
+            raise ApiError(_detail(response))
+        data: list[dict[str, Any]] = response.json()
+        return data
+
+    async def mark_brief_delivered(self, brief_id: str) -> None:
+        try:
+            response = await self._http.post(f"/briefs/{brief_id}/delivered")
+        except httpx.TransportError as exc:
+            raise ApiError("BrainOS is unreachable right now.") from exc
+        if response.status_code >= 400:
+            raise ApiError(_detail(response))
+
     async def mark_notified(self, approval_id: str) -> None:
         await self._post(f"/approvals/{approval_id}/notified")
 

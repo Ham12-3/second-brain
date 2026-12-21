@@ -129,8 +129,6 @@ def user_turn_text(question: str, now: datetime, tz: str) -> str:
 
 
 class Orchestrator:
-    agent_name = "orchestrator"
-
     def __init__(
         self,
         *,
@@ -141,7 +139,9 @@ class Orchestrator:
         prompt: Prompt | None = None,
         enqueue: Callable[[uuid.UUID], Awaitable[None]] | None = None,
         external_tools: Callable[[], Awaitable[list[Tool]]] | None = None,
+        agent_name: str = "orchestrator",
     ) -> None:
+        self.agent_name = agent_name
         self.enqueue = enqueue
         self.external_tools = external_tools
         self.model = model
@@ -159,7 +159,7 @@ class Orchestrator:
         user_id: uuid.UUID,
         conversation_id: uuid.UUID | None,
         channel: Channel,
-        question: str,
+        title: str,
     ) -> Conversation:
         if conversation_id is not None:
             conversation = await session.scalar(
@@ -170,7 +170,7 @@ class Orchestrator:
             if conversation is None:
                 raise LookupError("conversation not found")
             return conversation
-        conversation = Conversation(user_id=user_id, channel=channel, title=question[:120])
+        conversation = Conversation(user_id=user_id, channel=channel, title=title[:120])
         session.add(conversation)
         await session.flush()
         return conversation
@@ -194,11 +194,14 @@ class Orchestrator:
         conversation_id: uuid.UUID | None = None,
         channel: Channel = Channel.WEB,
         now: datetime | None = None,
+        title: str | None = None,
+        context: list[dict[str, Any]] | None = None,
     ) -> AsyncIterator[AgentEvent]:
+        """`context`: extra user-turn blocks (e.g. citable search results gathered in code)."""
         now = now or datetime.now(UTC)
         started = time.monotonic()
         conversation = await self._conversation(
-            session, user_id, conversation_id, channel, question
+            session, user_id, conversation_id, channel, title or question
         )
         messages = await self._history(session, conversation.id)
         next_ordinal = len(messages)
@@ -241,8 +244,9 @@ class Orchestrator:
             step_no += 1
             await session.flush()
 
-        user_content = [
-            {"type": "text", "text": user_turn_text(question, now, self.settings.timezone)}
+        user_content: list[dict[str, Any]] = [
+            {"type": "text", "text": user_turn_text(question, now, self.settings.timezone)},
+            *(context or []),
         ]
         messages.append({"role": "user", "content": user_content})
         await persist(MessageRole.USER, user_content)
@@ -323,7 +327,11 @@ class Orchestrator:
                         kind=StepKind.TOOL_CALL,
                         name=name,
                         input=_redact_json(args),
-                        output={"summary": output.summary, **(output.data or {})},
+                        # Raw external results stay out of the log (the model saw them).
+                        output={
+                            "summary": output.summary,
+                            **{k: v for k, v in (output.data or {}).items() if k != "raw"},
+                        },
                         error=output.summary if output.is_error else None,
                         latency_ms=int((time.monotonic() - t1) * 1000),
                     )

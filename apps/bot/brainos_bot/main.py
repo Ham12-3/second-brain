@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import Any
 
 from telegram import Bot, InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
@@ -26,11 +27,13 @@ from brainos_bot.handlers import (
     UNSUPPORTED_REPLY,
     VOICE_REPLY,
     format_approval,
+    format_brief,
     handle_ask,
     handle_decision,
     handle_document,
     handle_text,
     parse_decision,
+    split_message,
 )
 
 log = logging.getLogger("brainos_bot")
@@ -62,6 +65,26 @@ async def announce_approvals(bot: Bot, client: BrainOSClient, chat_id: int) -> i
     return sent
 
 
+async def deliver_briefs(
+    bot: Bot,
+    client: BrainOSClient,
+    chat_id: int,
+    chat_data: dict[str, Any],
+    web_url: str | None,
+) -> int:
+    """Send each new brief once. Its conversation becomes the chat's current one, so /ask
+    follows up on it. Returns how many were sent."""
+    sent = 0
+    for brief in reversed(await client.undelivered_briefs()):  # oldest first
+        for part in split_message(format_brief(brief, web_url)):
+            await bot.send_message(chat_id, part, parse_mode=ParseMode.HTML)
+        await client.mark_brief_delivered(brief["id"])
+        if brief.get("conversation_id"):
+            chat_data[CONVERSATION_KEY] = brief["conversation_id"]
+        sent += 1
+    return sent
+
+
 def build_application(settings: BotSettings, client: BrainOSClient) -> Application:  # type: ignore[type-arg]
     builder = ApplicationBuilder().token(settings.telegram_bot_token.get_secret_value())
     owner_chat = settings.telegram_allowed_chat_id
@@ -71,8 +94,15 @@ def build_application(settings: BotSettings, client: BrainOSClient) -> Applicati
             try:
                 if owner_chat is not None:
                     await announce_approvals(application.bot, client, owner_chat)
+                    await deliver_briefs(
+                        application.bot,
+                        client,
+                        owner_chat,
+                        application.chat_data[owner_chat],
+                        settings.brainos_web_url,
+                    )
             except Exception as exc:  # keep polling; the API may be restarting
-                log.warning("approval poll failed: %s", type(exc).__name__)
+                log.warning("approval/brief poll failed: %s", type(exc).__name__)
             await asyncio.sleep(APPROVAL_POLL_SECONDS)
 
     async def post_init(application: Application) -> None:  # type: ignore[type-arg]

@@ -106,12 +106,14 @@ def _import(args: argparse.Namespace) -> int:
 
 
 async def _worker_async() -> None:
-    from brainos.jobs.app import INGEST_QUEUE, queue
+    from brainos.jobs.app import AGENTS_QUEUE, INGEST_QUEUE, queue
 
     async with queue.open_async():
         # One ingest job at a time: concurrent jobs can't see each other's uncommitted notes,
         # so a link between two notes processed at the same moment would stay unresolved.
-        await queue.run_worker_async(queues=[INGEST_QUEUE], concurrency=1)
+        # Scheduled briefs share the worker (and its single slot); its periodic deferrer runs
+        # the 5-minute proactive tick.
+        await queue.run_worker_async(queues=[INGEST_QUEUE, AGENTS_QUEUE], concurrency=1)
 
 
 def _worker(_: argparse.Namespace) -> int:
@@ -192,6 +194,60 @@ async def _organise_async(all_notes: bool) -> int:
 
 def _organise(args: argparse.Namespace) -> int:
     return asyncio.run(_organise_async(args.all))
+
+
+BRIEF_KINDS = {
+    "morning": "morning_brief",
+    "weekly": "weekly_review",
+    "commitments": "commitment_alert",
+}
+
+
+async def _brief_async(which: str) -> int:
+    from datetime import UTC, datetime
+
+    from brainos.db.enums import BriefKind, BriefStatus
+    from brainos.integrations.tool_source import build_tool_source
+    from brainos.logs import configure_logging
+    from brainos.memory.write import get_owner
+    from brainos.proactive.runner import run_brief
+    from brainos.proactive.schedule import manual_run
+
+    settings = get_settings()
+    configure_logging(settings.log_level, settings.secret_values())
+    db = Database.from_settings(settings)
+    now = datetime.now(UTC)
+    run = manual_run(BriefKind(BRIEF_KINDS[which]), now, settings.timezone)
+    try:
+        async with db.sessionmaker() as session:
+            owner = await get_owner(session)
+        brief = await run_brief(
+            db.sessionmaker,
+            settings,
+            build_tool_source(settings),
+            user_id=owner.id,
+            run=run,
+            now=now,
+            force=True,
+        )
+    finally:
+        await db.dispose()
+    if brief is None:
+        print("Nothing to say: no promises are due soon or overdue.")
+        return 0
+    print(f"{brief.title}\n")
+    if brief.status is BriefStatus.FAILED:
+        print(f"Failed: {brief.error}", file=sys.stderr)
+        return 1
+    print(brief.body)
+    for source in brief.sources:
+        print(f"[{source['n']}] {source['title']}")
+    print(f"\n(cost ${brief.cost_usd:.4f}; Telegram will deliver it if the bot is running)")
+    return 0
+
+
+def _brief(args: argparse.Namespace) -> int:
+    return asyncio.run(_brief_async(args.which))
 
 
 async def _export_async(folder: Path) -> int:
@@ -333,6 +389,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     p = sub.add_parser("organise", help="Organise notes into PARA and the knowledge graph")
     p.add_argument("--all", action="store_true", help="Re-organise every note, not just new ones")
     p.set_defaults(func=_organise)
+
+    p = sub.add_parser("brief", help="Write a brief now (remakes today's if there is one)")
+    p.add_argument("which", choices=sorted(BRIEF_KINDS))
+    p.set_defaults(func=_brief)
 
     p = sub.add_parser("export", help="Export all notes as markdown files in PARA folders")
     p.add_argument("folder", help="An empty folder, or one a previous export created")

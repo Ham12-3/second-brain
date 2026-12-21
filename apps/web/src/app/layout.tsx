@@ -52,6 +52,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             <Link href="/entities" className="text-muted-foreground hover:text-foreground">
               People &amp; projects
             </Link>
+            <Link href="/briefs" className="text-muted-foreground hover:text-foreground">
+              Briefs
+            </Link>
             <Link href="/approvals" className="text-muted-foreground hover:text-foreground">
               Approvals
             </Link>

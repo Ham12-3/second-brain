@@ -7,6 +7,7 @@ import procrastinate
 from brainos.config import get_settings
 
 INGEST_QUEUE = "ingest"
+AGENTS_QUEUE = "agents"  # scheduled briefs and reviews
 
 
 def _conninfo() -> str:

@@ -333,3 +333,55 @@ def test_decision_buttons_are_registered_for_the_owner() -> None:
 
     app = build_application(settings(4242), client_with(lambda r: httpx.Response(500)))
     assert any(isinstance(h, CallbackQueryHandler) for h in app.handlers[0])
+
+
+BRIEF = {
+    "id": "b1",
+    "kind": "morning_brief",
+    "title": "Morning brief · Mon 21 Dec",
+    "body": "Promises:\n- Send Priya the DPIA <summary>",
+    "sources": [{"n": 1, "note_id": "n1", "title": "Atlas & steering", "cited_texts": []}],
+    "conversation_id": "conv-1",
+}
+
+
+def test_format_brief_has_title_escaped_text_sources_and_follow_up_hint() -> None:
+    from brainos_bot.handlers import format_brief
+
+    text = format_brief(BRIEF, "https://brain.test")
+    assert text.startswith("<b>Morning brief · Mon 21 Dec</b>\n\nPromises:")
+    assert "DPIA &lt;summary&gt;" in text
+    assert '<a href="https://brain.test/notes/n1">Atlas &amp; steering</a>' in text
+    assert "/ask" in text
+    alert = format_brief({**BRIEF, "conversation_id": None, "sources": []}, None)
+    assert "/ask" not in alert and "Sources" not in alert
+
+
+async def test_new_briefs_are_sent_oldest_first_once_and_become_the_conversation() -> None:
+    from brainos_bot.main import CONVERSATION_KEY, deliver_briefs
+
+    delivered: list[str] = []
+    second = {**BRIEF, "id": "b2", "title": "Promise check", "conversation_id": None}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            assert request.url.params["undelivered"] == "true"
+            return httpx.Response(200, json=[second, BRIEF])  # API lists newest first
+        delivered.append(request.url.path)
+        return httpx.Response(204)
+
+    class FakeBot:
+        def __init__(self) -> None:
+            self.sent: list[str] = []
+
+        async def send_message(self, chat_id: int, text: str, **kwargs: Any) -> None:
+            assert kwargs["parse_mode"] == "HTML"
+            self.sent.append(text)
+
+    bot = FakeBot()
+    chat_data: dict[str, Any] = {}
+    count = await deliver_briefs(bot, client_with(handler), 4242, chat_data, None)  # type: ignore[arg-type]
+    assert count == 2
+    assert "Morning brief" in bot.sent[0] and "Promise check" in bot.sent[1]
+    assert delivered == ["/briefs/b1/delivered", "/briefs/b2/delivered"]
+    assert chat_data[CONVERSATION_KEY] == "conv-1"  # /ask follows up on the brief

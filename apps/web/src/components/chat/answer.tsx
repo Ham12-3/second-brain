@@ -3,7 +3,7 @@ import Link from "next/link";
 import type { DoneEvent } from "@/lib/chat-types";
 
 /** A finished answer: text with numbered citation markers, then the list of sources. */
-export function Answer({ done }: { done: DoneEvent }) {
+export function Answer({ done }: { done: Pick<DoneEvent, "segments" | "sources"> }) {
   const byNumber = new Map(done.sources.map((s) => [s.n, s]));
   return (
     <div className="space-y-3">

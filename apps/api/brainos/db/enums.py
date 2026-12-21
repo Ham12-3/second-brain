@@ -112,6 +112,24 @@ class ApprovalStatus(StrEnum):
     FAILED = "failed"
 
 
+class BriefKind(StrEnum):
+    MORNING_BRIEF = "morning_brief"
+    WEEKLY_REVIEW = "weekly_review"
+    COMMITMENT_ALERT = "commitment_alert"
+
+
+class BriefStatus(StrEnum):
+    READY = "ready"
+    FAILED = "failed"
+
+
+class ReminderState(StrEnum):
+    """How far a commitment's reminders have escalated; each step is told once."""
+
+    DUE_SOON = "due_soon"
+    OVERDUE = "overdue"
+
+
 class ActionOutcome(StrEnum):
     SUCCESS = "success"
     FAILURE = "failure"

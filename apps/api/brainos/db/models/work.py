@@ -10,7 +10,13 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from brainos.db.base import Base, IdMixin, TimestampMixin, UserOwnedMixin, str_enum
-from brainos.db.enums import CommitmentDirection, CommitmentStatus, PreferenceSource, TaskStatus
+from brainos.db.enums import (
+    CommitmentDirection,
+    CommitmentStatus,
+    PreferenceSource,
+    ReminderState,
+    TaskStatus,
+)
 
 
 class Commitment(IdMixin, UserOwnedMixin, TimestampMixin, Base):
@@ -37,6 +43,11 @@ class Commitment(IdMixin, UserOwnedMixin, TimestampMixin, Base):
     source_note_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("notes.id", ondelete="SET NULL")
     )
+    # The commitment tracker (and morning brief) tell each escalation once: due soon, overdue.
+    reminder_state: Mapped[ReminderState | None] = mapped_column(
+        str_enum(ReminderState, "reminder_state")
+    )
+    reminded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     __table_args__ = (
         Index(
