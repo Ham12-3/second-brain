@@ -1,0 +1,113 @@
+"""Application settings.
+
+Everything configurable lives here and is read from the environment (or `.env`).
+Model names are never hard-coded anywhere else: code reads `settings.agent_model`
+and `settings.fast_model`.
+"""
+
+from __future__ import annotations
+
+from enum import StrEnum
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, PostgresDsn, SecretStr, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+class Environment(StrEnum):
+    DEVELOPMENT = "development"
+    TEST = "test"
+    PRODUCTION = "production"
+
+
+Effort = Literal["low", "medium", "high", "xhigh", "max"]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=REPO_ROOT / ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+        env_ignore_empty=True,
+    )
+
+    # Identity. The product name is set here and only here.
+    app_name: str = "BrainOS"
+    environment: Environment = Environment.DEVELOPMENT
+    log_level: str = "INFO"
+    timezone: str = "Europe/London"
+
+    # Database
+    database_url: PostgresDsn = PostgresDsn(
+        "postgresql+psycopg://brainos:brainos@localhost:5433/brainos"
+    )
+    test_database_url: PostgresDsn | None = None
+
+    # Models. No defaults on purpose: set them in .env.
+    anthropic_api_key: SecretStr | None = None
+    agent_model: str | None = None
+    fast_model: str | None = None
+    agent_effort: Effort = "medium"
+
+    # Embeddings
+    embedding_provider: Literal["openai", "fake"] = "openai"
+    embedding_model: str = "text-embedding-3-small"
+    embedding_dimensions: int = Field(default=1536, gt=0)
+    openai_api_key: SecretStr | None = None
+
+    # Web auth
+    web_password_hash: SecretStr | None = None
+    session_secret: SecretStr | None = None
+
+    # Telegram
+    telegram_bot_token: SecretStr | None = None
+    telegram_allowed_chat_id: int | None = None
+
+    # Scheduled jobs: cron expressions evaluated in `timezone`.
+    morning_brief_cron: str = "30 7 * * 1-5"
+    weekly_review_cron: str = "0 18 * * 0"
+    commitment_check_cron: str = "0 8 * * *"
+
+    @field_validator("database_url", "test_database_url")
+    @classmethod
+    def _require_psycopg_driver(cls, v: PostgresDsn | None) -> PostgresDsn | None:
+        # One driver everywhere (SQLAlchemy and the job queue both use psycopg 3).
+        if v is not None and v.scheme != "postgresql+psycopg":
+            raise ValueError("database URLs must use the postgresql+psycopg:// scheme")
+        return v
+
+    @field_validator("timezone")
+    @classmethod
+    def _valid_timezone(cls, v: str) -> str:
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+        try:
+            ZoneInfo(v)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError(f"unknown timezone: {v}") from exc
+        return v
+
+    def secret_values(self) -> list[str]:
+        """Every configured secret, for log redaction."""
+        secrets = [
+            self.anthropic_api_key,
+            self.openai_api_key,
+            self.web_password_hash,
+            self.session_secret,
+            self.telegram_bot_token,
+        ]
+        values = [s.get_secret_value() for s in secrets if s is not None]
+        if self.database_url.hosts():
+            password = self.database_url.hosts()[0].get("password")
+            if password:
+                values.append(password)
+        return [v for v in values if len(v) >= 6]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

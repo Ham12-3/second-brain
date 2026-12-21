@@ -1,0 +1,74 @@
+"""FastAPI application factory."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from pydantic import BaseModel
+from sqlalchemy import text
+
+from brainos import __version__
+from brainos.config import Settings, get_settings
+from brainos.db.models import EMBEDDING_DIMENSIONS
+from brainos.db.session import Database
+from brainos.logs import configure_logging
+
+
+class HealthResponse(BaseModel):
+    status: str
+    app: str
+    version: str
+    database: str
+
+
+def check_settings(settings: Settings) -> None:
+    """Fail fast on configuration that would corrupt data."""
+    if settings.embedding_dimensions != EMBEDDING_DIMENSIONS:
+        raise RuntimeError(
+            f"EMBEDDING_DIMENSIONS={settings.embedding_dimensions} but the database column is "
+            f"vector({EMBEDDING_DIMENSIONS}). Changing it needs a migration and a re-embed."
+        )
+
+
+def create_app(settings: Settings | None = None, database: Database | None = None) -> FastAPI:
+    settings = settings or get_settings()
+    check_settings(settings)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        configure_logging(settings.log_level, settings.secret_values())
+        db = database or Database.from_settings(settings)
+        app.state.db = db
+        app.state.settings = settings
+        try:
+            yield
+        finally:
+            if database is None:
+                await db.dispose()
+
+    app = FastAPI(title=settings.app_name, version=__version__, lifespan=lifespan)
+
+    @app.get("/health", response_model=HealthResponse)
+    async def health(request: Request) -> HealthResponse:
+        db: Database = request.app.state.db
+        try:
+            async with db.engine.connect() as conn:
+                await conn.execute(text("SELECT 1"))
+            db_status = "ok"
+        except Exception:
+            db_status = "unavailable"
+        return HealthResponse(
+            status="ok" if db_status == "ok" else "degraded",
+            app=settings.app_name,
+            version=__version__,
+            database=db_status,
+        )
+
+    return app
+
+
+def app() -> FastAPI:
+    """Entry point for `uvicorn brainos.api.app:app --factory`."""
+    return create_app()
