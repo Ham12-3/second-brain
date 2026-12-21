@@ -1,0 +1,73 @@
+# Architecture
+
+## Layers
+
+```
+ Interfaces     Next.js web app · Telegram bot · BrainOS MCP server
+                  │ HTTP (SSE for streaming)   — bot and MCP server are thin API clients
+ API            FastAPI (apps/api/brainos/api)
+ Agent core     orchestrator loop on the Anthropic Messages API (brainos/agent)
+                  ├─ sub-agents: organiser, researcher, brief writer (same loop, FAST_MODEL)
+                  └─ tools (brainos/tools): read · write_internal · external (→ approvals)
+ Memory         Postgres 16 + pgvector (brainos/memory, brainos/db)
+                  semantic (entities, facts) · episodic (episodes) · procedural (preferences)
+                  notes → chunks (vector + tsvector) · knowledge graph edges
+ Jobs           Procrastinate workers on the same Postgres (brainos/jobs)
+                  write path · morning brief · weekly review · commitment tracker
+```
+
+## Write path (worker; slow and careful)
+
+1. Capture: create `sources` + `items` row (`status=inbox`). `items.content_hash` makes capture
+   idempotent.
+2. Parse to text (markdown, URL, PDF, audio transcript, email).
+3. Clean, title, summarise (`FAST_MODEL`).
+4. Classify into PARA (Phase 3).
+5. Extract entities, facts, tasks, commitments, dates (Phase 3).
+6. Link to existing entities: match name + aliases before creating (Phase 3).
+7. Chunk by heading, embed, store.
+8. Conflicting facts: both kept, newer marked `is_current`, older gets `superseded_by_id`.
+
+Every step is retried by the queue. A failed item ends `status=failed` with `error`, visible in
+the Inbox page with a retry button.
+
+## Read path (request; fast)
+
+1. Embed the question; vector search (HNSW, cosine) and full-text search (`websearch_to_tsquery`
+   over a generated, weighted `tsvector`) in parallel.
+2. Merge with reciprocal rank fusion (k=60).
+3. Boost by recency and by links to entities named in the question.
+4. Optional rerank (flag).
+5. Return chunks with note IDs. The agent receives them as `search_result` blocks, so the answer
+   carries structured citations (ADR 0002).
+
+All weights are config so the eval suite can sweep them.
+
+## Agent loop (ADR 0001)
+
+Hand-written loop over the Messages API: stream → run tool calls → append results → repeat until
+`end_turn`. Each model call and tool call is an `agent_steps` row with tokens, cost and latency;
+totals roll up into `agent_runs`. Conversation history is stored as raw content blocks in
+`conversation_messages` and is append-only, so thinking blocks replay unchanged.
+
+Prompt caching: tool definitions and the system prompt are byte-stable (no timestamps; the current
+date goes in the user turn), with cache breakpoints after the system prompt and on the latest
+message. `cache_read_tokens` per step makes cache misses visible.
+
+## Safety model
+
+- Risk levels on every tool: `read` and `write_internal` run freely (the latter logged);
+  `external` tools never execute inside the loop. They write an `approvals` row and return
+  "queued for approval". After approval (web or Telegram) an executor runs the action and writes
+  `actions_audit`.
+- Consequence: text inside a saved web page or email cannot make BrainOS act outside itself. At
+  worst it creates a pending approval that the user sees with full details.
+- Retrieved content is passed as tool results / search results, never as system instructions.
+- Single user now; `user_id` on every table for later.
+
+## Environments
+
+- Local: docker compose Postgres (port 5433), API on :8000, web on :3000.
+- CI: GitHub Actions with a pgvector service container; no paid API calls.
+- Production (Phase 6): Supabase Postgres (used as plain Postgres, not Supabase Auth/Storage, to
+  stay portable) + a host for API/worker/web, to be decided.
