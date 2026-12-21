@@ -12,9 +12,10 @@ from sqlalchemy import text
 
 from brainos import __version__
 from brainos.agent.orchestrator import Orchestrator
-from brainos.api import auth, capture, chat
+from brainos.api import auth, capture, chat, library
 from brainos.api.capture import Enqueue
 from brainos.api.chat import OrchestratorFactory
+from brainos.api.library import Reindex
 from brainos.config import Settings, get_settings
 from brainos.db.models import EMBEDDING_DIMENSIONS
 from brainos.db.session import Database
@@ -38,11 +39,16 @@ def check_settings(settings: Settings) -> None:
         )
 
 
+async def _no_reindex(note_id: object) -> None:
+    return None
+
+
 def create_app(
     settings: Settings | None = None,
     database: Database | None = None,
     orchestrator_factory: OrchestratorFactory | None = None,
     enqueue: Enqueue | None = None,
+    reindex: Reindex | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     check_settings(settings)
@@ -65,14 +71,16 @@ def create_app(
         try:
             if enqueue is not None:
                 app.state.enqueue = enqueue
+                app.state.reindex = reindex or _no_reindex
                 yield
             else:
-                # Captures are processed by the worker: the API only queues jobs.
+                # Captures and edits are processed by the worker: the API only queues jobs.
                 from brainos.jobs.app import queue
-                from brainos.jobs.tasks import enqueue_process_item
+                from brainos.jobs.tasks import enqueue_process_item, enqueue_reindex_note
 
                 async with queue.open_async():
                     app.state.enqueue = enqueue_process_item
+                    app.state.reindex = reindex or enqueue_reindex_note
                     yield
         finally:
             if database is None:
@@ -82,6 +90,7 @@ def create_app(
     app.include_router(auth.router)
     app.include_router(chat.router)
     app.include_router(capture.router)
+    app.include_router(library.router)
 
     @app.get("/health", response_model=HealthResponse)
     async def health(request: Request) -> HealthResponse:

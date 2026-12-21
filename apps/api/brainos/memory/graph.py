@@ -431,3 +431,29 @@ async def apply_organised(
     note.organiser_version = organiser_version
     await session.flush()
     return report
+
+
+async def find_entity(session: AsyncSession, user_id: uuid.UUID, name: str) -> Entity | None:
+    """Look an entity up by name or alias; fall back to a partial name match."""
+    exact = await Resolver(session, user_id, ApplyReport())._find([name], None)
+    if exact is not None:
+        return exact
+    needle = f"%{normalise(name)}%"
+    if len(needle) < 5:
+        return None
+    note_count = (
+        select(func.count())
+        .select_from(NoteEntity)
+        .where(NoteEntity.entity_id == Entity.id)
+        .scalar_subquery()
+    )
+    return await session.scalar(
+        select(Entity)
+        .where(
+            Entity.user_id == user_id,
+            Entity.deleted_at.is_(None),
+            func.lower(Entity.name).like(needle),
+        )
+        .order_by(note_count.desc())
+        .limit(1)
+    )

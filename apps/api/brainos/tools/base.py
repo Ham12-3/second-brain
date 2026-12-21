@@ -37,6 +37,8 @@ class ToolContext:
     settings: Settings
     embedder: Embedder | None
     run_id: uuid.UUID | None = None
+    # Queue a captured item for processing (None: it waits in the inbox for the worker).
+    enqueue: Callable[[uuid.UUID], Awaitable[None]] | None = None
 
 
 @dataclass(frozen=True)

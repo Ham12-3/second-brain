@@ -11,7 +11,7 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -139,7 +139,9 @@ class Orchestrator:
         settings: Settings,
         embedder: Embedder | None,
         prompt: Prompt | None = None,
+        enqueue: Callable[[uuid.UUID], Awaitable[None]] | None = None,
     ) -> None:
+        self.enqueue = enqueue
         self.model = model
         self.registry = registry
         self.settings = settings
@@ -250,6 +252,7 @@ class Orchestrator:
             settings=self.settings,
             embedder=self.embedder,
             run_id=run.id,
+            enqueue=self.enqueue,
         )
         final: ModelTurn | None = None
         try:

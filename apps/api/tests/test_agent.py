@@ -103,7 +103,7 @@ async def test_search_then_cited_answer_is_logged(
     assert run.status is RunStatus.SUCCEEDED
     assert run.input_tokens == 2000 and run.cache_read_tokens == 1000
     assert run.cost_usd == cost_usd("claude-opus-5-5", Usage(2000, 200, 1000, 0))
-    assert run.prompt_version.startswith("orchestrator.v1+")
+    assert run.prompt_version.startswith("orchestrator.v")  # name.vN+hash
     steps = (
         await session.scalars(
             select(AgentStep).where(AgentStep.run_id == run.id).order_by(AgentStep.ordinal)

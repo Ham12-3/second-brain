@@ -8,11 +8,12 @@ from brainos.agent.orchestrator import Orchestrator
 from brainos.config import Settings
 from brainos.memory.embeddings import get_embedder
 from brainos.tools.base import ToolRegistry
+from brainos.tools.graph_tools import graph_tools
 from brainos.tools.memory_tools import memory_tools
 
 
 def default_registry() -> ToolRegistry:
-    return ToolRegistry(memory_tools())
+    return ToolRegistry([*memory_tools(), *graph_tools()])
 
 
 def build_orchestrator(settings: Settings) -> Orchestrator:
