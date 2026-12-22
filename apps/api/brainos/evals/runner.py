@@ -17,7 +17,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 import yaml
@@ -41,6 +41,10 @@ QUESTIONS_FILE = EVALS_DIR / "fixtures" / "questions.yaml"
 BRIEFS_FILE = EVALS_DIR / "fixtures" / "briefs.yaml"
 MAX_EVIDENCE_CHARS = 40_000
 GRAPH_TAG = "graph"  # needs the knowledge graph: only run with --organise
+# With judge.v3's longer evidence, Haiku at "low" contradicted itself (flagging claims it called
+# supported): 7/34 outputs failed; re-judged at "medium", 2/34. "high" was no better.
+Effort = Literal["low", "medium", "high", "xhigh", "max"]
+JUDGE_EFFORT: Effort = "medium"
 RESULTS_DIR = EVALS_DIR / "results"
 RETRIEVAL_DEPTH = 20  # chunks fetched; enough for 10+ distinct notes
 
@@ -160,6 +164,7 @@ async def judge(
     notes: list[CitedNote],
     today: str,
     evidence: str = "",
+    effort: Effort = JUDGE_EFFORT,
 ) -> tuple[dict[str, Any], Usage]:
     prompt = load_prompt("judge")
     sources = (
@@ -173,7 +178,7 @@ async def judge(
         model=model,
         max_tokens=2000,
         system=[{"type": "text", "text": prompt.text, "cache_control": {"type": "ephemeral"}}],
-        output_config={"effort": "low", "format": {"type": "json_schema", "schema": JUDGE_SCHEMA}},
+        output_config={"effort": effort, "format": {"type": "json_schema", "schema": JUDGE_SCHEMA}},
         messages=[
             {
                 "role": "user",
@@ -742,6 +747,7 @@ async def run_eval(
                     "judge": judge_model,
                     "prompt": orchestrator.prompt.id,
                     "judge_prompt": load_prompt("judge").id,
+                    "judge_effort": JUDGE_EFFORT,
                 }
             )
             answer_results = await run_answers(
