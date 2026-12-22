@@ -13,11 +13,12 @@ from sqlalchemy import text
 from brainos import __version__
 from brainos.agent.orchestrator import Orchestrator
 from brainos.api import approvals, auth, briefs, capture, chat, library, runs
+from brainos.api.auth import LoginThrottle
 from brainos.api.briefs import EnqueueBrief
 from brainos.api.capture import Enqueue
 from brainos.api.chat import OrchestratorFactory
 from brainos.api.library import Reindex
-from brainos.config import Settings, get_settings
+from brainos.config import Environment, Settings, get_settings
 from brainos.db.models import EMBEDDING_DIMENSIONS
 from brainos.db.session import Database
 from brainos.integrations.tool_source import build_tool_source
@@ -40,6 +41,26 @@ def check_settings(settings: Settings) -> None:
             f"EMBEDDING_DIMENSIONS={settings.embedding_dimensions} but the database column is "
             f"vector({EMBEDDING_DIMENSIONS}). Changing it needs a migration and a re-embed."
         )
+    if settings.environment is Environment.PRODUCTION:
+        missing = [
+            name
+            for name, value in (
+                ("ANTHROPIC_API_KEY", settings.anthropic_api_key),
+                ("WEB_PASSWORD_HASH", settings.web_password_hash),
+                ("SESSION_SECRET", settings.session_secret),
+                ("SERVICE_TOKEN", settings.service_token),
+            )
+            if value is None
+        ]
+        if missing:
+            raise RuntimeError(f"Production needs {', '.join(missing)} set in .env")
+        for name, secret in (
+            ("SESSION_SECRET", settings.session_secret),
+            ("SERVICE_TOKEN", settings.service_token),
+        ):
+            assert secret is not None
+            if len(secret.get_secret_value()) < 32:
+                raise RuntimeError(f"{name} is too short for production: use 32+ random characters")
 
 
 async def _no_reindex(note_id: object) -> None:
@@ -75,6 +96,7 @@ def create_app(
         db = database or Database.from_settings(settings)
         app.state.db = db
         app.state.settings = settings
+        app.state.login_throttle = LoginThrottle.from_settings(settings)
         app.state.orchestrator_factory = orchestrator_factory or default_factory
         app.state.blobs = LocalBlobStore(settings.blob_dir)
         app.state.tool_source = tool_source or build_tool_source(settings)

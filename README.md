@@ -16,7 +16,7 @@ make setup                # uv sync + pnpm install
 make up                   # Postgres + pgvector on localhost:5433
 make migrate
 uv run brainos create-user --email you@example.com
-uv run brainos hash-password   # put the output in WEB_PASSWORD_HASH; set SESSION_SECRET too
+uv run brainos hash-password   # paste the WEB_PASSWORD_HASH='…' line into .env; set SESSION_SECRET too
 uv run brainos import ~/notes --inline   # or queue it and run `make worker`
 make api                  # http://localhost:8000/health
 make worker               # processes captures (links, PDFs, notes)
@@ -119,7 +119,7 @@ Anything that would change something outside BrainOS (today: Gmail drafts) waits
 
 ## Docs
 
-- [docs/deploy.md](docs/deploy.md): production deploy plan (options, costs, steps)
+- [docs/deploy.md](docs/deploy.md): production deploy (options, costs, and the runbook: `make deploy host=user@server`)
 
 - [Architecture](docs/architecture.md)
 - [Decision records](docs/decisions/)

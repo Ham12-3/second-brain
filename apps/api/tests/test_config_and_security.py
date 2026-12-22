@@ -46,6 +46,34 @@ def test_embedding_dimension_mismatch_fails_fast() -> None:
         check_settings(make_settings(embedding_dimensions=3072))
 
 
+def test_production_refuses_to_start_without_secrets() -> None:
+    long = "x" * 32
+    with pytest.raises(RuntimeError, match="SESSION_SECRET, SERVICE_TOKEN"):
+        check_settings(
+            make_settings(environment="production", anthropic_api_key="k", web_password_hash="h")
+        )
+    with pytest.raises(RuntimeError, match="SERVICE_TOKEN is too short"):
+        check_settings(
+            make_settings(
+                environment="production",
+                anthropic_api_key="k",
+                web_password_hash="h",
+                session_secret=long,
+                service_token="short",
+            )
+        )
+    check_settings(
+        make_settings(
+            environment="production",
+            anthropic_api_key="k",
+            web_password_hash="h",
+            session_secret=long,
+            service_token=long,
+        )
+    )
+    check_settings(make_settings())  # development needs none of them
+
+
 def test_secret_values_include_db_password_and_keys() -> None:
     s = make_settings(
         anthropic_api_key="sk-ant-test-1234567890",

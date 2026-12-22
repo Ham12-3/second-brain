@@ -9,8 +9,11 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import math
 import time
 import uuid
+from collections import deque
+from collections.abc import Callable
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
@@ -68,6 +71,37 @@ def _settings(request: Request) -> Settings:
     return settings
 
 
+class LoginThrottle:
+    """Caps failed logins in a sliding window. In memory: the API runs as one process."""
+
+    def __init__(
+        self,
+        max_failures: int,
+        window_seconds: float,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.max_failures = max_failures
+        self.window = window_seconds
+        self.clock = clock
+        self._failures: deque[float] = deque()
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> LoginThrottle:
+        return cls(settings.login_max_failures, settings.login_window_minutes * 60)
+
+    def retry_after(self) -> int | None:
+        """Seconds until another attempt is allowed, or None if one is allowed now."""
+        now = self.clock()
+        while self._failures and self._failures[0] <= now - self.window:
+            self._failures.popleft()
+        if len(self._failures) < self.max_failures:
+            return None
+        return max(1, math.ceil(self._failures[0] + self.window - now))
+
+    def failed(self) -> None:
+        self._failures.append(self.clock())
+
+
 def auth_configured(settings: Settings) -> bool:
     return settings.web_password_hash is not None and settings.session_secret is not None
 
@@ -81,7 +115,16 @@ async def login(body: LoginRequest, request: Request) -> LoginResponse:
             "Auth is not configured: set WEB_PASSWORD_HASH and SESSION_SECRET in .env",
         )
     assert settings.web_password_hash is not None
+    throttle: LoginThrottle = request.app.state.login_throttle
+    wait = throttle.retry_after()
+    if wait is not None:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            f"Too many failed logins. Try again in {math.ceil(wait / 60)} min.",
+            headers={"Retry-After": str(wait)},
+        )
     if not verify_password(body.password, settings.web_password_hash.get_secret_value()):
+        throttle.failed()
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Wrong password")
     async with request.app.state.db.sessionmaker() as session:
         try:

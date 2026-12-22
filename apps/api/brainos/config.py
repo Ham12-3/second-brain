@@ -112,6 +112,10 @@ class Settings(BaseSettings):
     web_password_hash: SecretStr | None = None
     session_secret: SecretStr | None = None
     session_ttl_hours: int = Field(default=24 * 14, gt=0)
+    # Failed logins allowed per window, counted across all callers (one account, and the API
+    # sees the web server as the caller). Further attempts get 429 until the window passes.
+    login_max_failures: int = Field(default=10, gt=0)
+    login_window_minutes: float = Field(default=15, gt=0)
 
     # Telegram
     telegram_bot_token: SecretStr | None = None

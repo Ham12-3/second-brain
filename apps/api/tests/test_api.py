@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from brainos.agent.orchestrator import Orchestrator
 from brainos.api.app import create_app
-from brainos.api.auth import issue_token, verify_token
+from brainos.api.auth import LoginThrottle, issue_token, verify_token
 from brainos.config import Settings
 from brainos.db.enums import SourceKind
 from brainos.db.models import User
@@ -115,6 +115,32 @@ async def test_login_rejects_wrong_password(
     client = await client_for(auth_settings)
     assert (await client.post("/auth/login", json={"password": "nope"})).status_code == 401
     assert (await client.post("/auth/login", json={"password": PASSWORD})).status_code == 200
+
+
+async def test_repeated_wrong_passwords_are_throttled(
+    client_for: Any, auth_settings: Settings, user: User
+) -> None:
+    client = await client_for(auth_settings.model_copy(update={"login_max_failures": 3}))
+    for _ in range(3):
+        assert (await client.post("/auth/login", json={"password": "nope"})).status_code == 401
+    # Even the right password waits: the attacker mustn't learn when they've guessed it.
+    resp = await client.post("/auth/login", json={"password": PASSWORD})
+    assert resp.status_code == 429
+    assert int(resp.headers["Retry-After"]) > 0
+    assert "Try again in 15 min" in resp.json()["detail"]
+
+
+def test_login_throttle_window_slides() -> None:
+    now = [0.0]
+    throttle = LoginThrottle(max_failures=2, window_seconds=60, clock=lambda: now[0])
+    throttle.failed()
+    now[0] = 30
+    throttle.failed()
+    assert throttle.retry_after() == 30
+    now[0] = 60  # the first failure has aged out
+    assert throttle.retry_after() is None
+    throttle.failed()
+    assert throttle.retry_after() == 30
 
 
 def test_tokens_expire_and_resist_tampering(auth_settings: Settings) -> None:
