@@ -36,7 +36,9 @@ def _hash_password(_: argparse.Namespace) -> int:
     if password != getpass.getpass("Repeat: "):
         print("Passwords do not match.", file=sys.stderr)
         return 1
-    print(hash_password(password))
+    # Single quotes keep the hash's $ signs literal in .env, for both python-dotenv and Docker
+    # Compose (which would otherwise read $16384 as a variable).
+    print(f"WEB_PASSWORD_HASH='{hash_password(password)}'")
     return 0
 
 
@@ -117,6 +119,11 @@ async def _worker_async() -> None:
 
 
 def _worker(_: argparse.Namespace) -> int:
+    from brainos.logs import configure_logging
+
+    # Without this the worker logs nothing below WARNING, and nothing it logs is redacted.
+    settings = get_settings()
+    configure_logging(settings.log_level, settings.secret_values())
     asyncio.run(_worker_async())
     return 0
 
