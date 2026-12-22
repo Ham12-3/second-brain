@@ -1,0 +1,15 @@
+# Keep secrets, local state and build output out of every image.
+**/.env
+**/.env.*
+!**/.env.example
+.git
+.venv
+**/__pycache__
+**/.mypy_cache
+**/.pytest_cache
+**/.ruff_cache
+data
+apps/web/node_modules
+apps/web/.next
+apps/web/tsconfig.tsbuildinfo
+apps/api/brainos/evals/results

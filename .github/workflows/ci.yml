@@ -67,3 +67,16 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+
+  images:
+    name: Docker images (build only)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -f infra/docker/app.Dockerfile -t brainos-app:ci .
+      - run: docker build -f infra/docker/web.Dockerfile -t brainos-web:ci .
+      - name: App image has its tools
+        run: |
+          docker run --rm brainos-app:ci github-mcp-server --version
+          docker run --rm brainos-app:ci python -c \
+            "import brainos.api.app, brainos_bot.main, brainos_mcp.server, zoneinfo; zoneinfo.ZoneInfo('Europe/London')"

@@ -1,8 +1,10 @@
 # Production deploy plan
 
-Status: proposal for review (Phase 6). Nothing is deployed yet. Prices were checked on
-22 Dec 2026 and change often (Hetzner raised prices twice in 2026), so confirm them on each
-provider's page before buying. Prices are ex-VAT.
+Status: **option A chosen; the images, Compose file and deploy script are built and tested
+locally** (`infra/`). Nothing is deployed yet: the Supabase project and the server are yours
+to create (steps below). Prices were checked on 22 Dec 2026 and change often (Hetzner raised
+prices twice in 2026), so confirm them on each provider's page before buying. Prices are
+ex-VAT.
 
 ## What has to run
 
@@ -75,37 +77,115 @@ It keeps the brief's Supabase choice, needs no code changes, and puts the manage
 it matters most (the database). Moving to C later is cheap if you'd rather not run a server;
 moving to B saves about $25/month if you're happy owning backups.
 
-## Steps for A
+## Runbook for A
 
-1. **Supabase**: create a Pro project in London. In the SQL editor nothing is needed: our
-   migrations create the `vector` extension. Copy the **session pooler** connection string and
-   set `DATABASE_URL=postgresql+psycopg://…:5432/postgres`. Run `brainos migrate` once from your
-   laptop against it.
-2. **Images**: one Python image (API, worker and bot share it; include the `tzdata` package and
-   Docker's CLI for the GitHub server) and one Next.js standalone image. Build in CI on `main`;
-   run `brainos migrate` as a one-off before restarting.
-3. **VPS**: Ubuntu LTS, SSH keys only, `ufw` allowing 22/80/443, unattended-upgrades, Docker.
-   Compose services: `api`, `worker`, `bot`, `web`, `caddy`. Only Caddy is exposed:
-   `brain.example.com` → web, `api.brain.example.com` → API. Mount `BLOB_DIR` as a volume.
-4. **Secrets**: `.env` on the server (mode 600), never in the image. New values for production:
-   `SESSION_SECRET`, `SERVICE_TOKEN`, `WEB_PASSWORD_HASH`. Set an Anthropic spend limit in the
-   Console.
-5. **Telegram**: keep long polling (no public webhook needed). Set `BRAINOS_WEB_URL` so source
-   links open the deployed web app.
-6. **MCP server** on your laptop: point `BRAINOS_API_URL` at `https://api.brain.example.com`.
-7. **Backups**: Supabase's daily backups (7 days on Pro); nightly copy of `BLOB_DIR` and a
-   `brainos export` (markdown, readable without BrainOS) to off-site storage. Restore once to
-   prove it works.
-8. **Watching it**: an uptime check on `/health`; the Runs page for spend; logs via
-   `docker compose logs`. Scheduled briefs arriving each morning are themselves a health check.
+What's in the repo:
 
-## Before going live (code)
+| File | What it is |
+|---|---|
+| `infra/docker/app.Dockerfile` | One image for API, worker and bot: Python 3.12, `tzdata`, GitHub's MCP server binary (no Docker socket needed), runs as a non-root user |
+| `infra/docker/web.Dockerfile` | Next.js standalone server, non-root |
+| `infra/deploy/compose.yml` | `api`, `worker`, `web`, `caddy`, and `bot` (profile `telegram`). Only Caddy publishes ports |
+| `infra/deploy/Caddyfile` | HTTPS for `<domain>` (web app) and `api.<domain>` (only the routes the MCP server uses: everything else is 404), security headers |
+| `infra/deploy/.env.example` | Every production setting, with how to generate each secret |
+| `infra/deploy/deploy.sh` | `make deploy host=user@server`: copies the code with rsync (never your `.env`), builds, migrates, restarts |
+| `config/mcp_servers.production.yaml` | Same tools and risk levels as dev (a test enforces it); GitHub runs as a binary |
 
-- Rate-limit `/login` and add security headers in Caddy.
-- Serve the API only to the web app, bot and MCP server: it already requires a session or the
-  service token on every route except `/health` and `/login`.
-- `BRAINOS_API_URL` for the web app should be the internal Compose address (`http://api:8000`),
-  not the public one.
+### 1. Supabase (you)
+
+1. Create a project: region **London (eu-west-2)**, Pro plan, a strong database password.
+2. **Connect → Session pooler** (port 5432). Copy the string and change the scheme to
+   `postgresql+psycopg://`. URL-encode any special characters in the password. Never use the
+   transaction pooler (6543): the job queue needs LISTEN/NOTIFY.
+3. Nothing to do in the SQL editor: `brainos migrate` creates the `vector` extension and every
+   table.
+
+### 2. Server (you)
+
+1. A Hetzner **CX23** (2 vCPU, 4 GB), Ubuntu 24.04, your SSH key, in Nuremberg or Falkenstein.
+   Hetzner has no UK location; Germany adds about 15 ms to each database round trip to London,
+   which is fine here. For UK-only hosting, a London droplet elsewhere costs more.
+2. Basic hardening, as root:
+   ```bash
+   apt update && apt -y upgrade && apt -y install unattended-upgrades ufw
+   ufw allow OpenSSH && ufw allow 80,443/tcp && ufw allow 443/udp && ufw enable
+   ```
+   Set `PasswordAuthentication no` in `/etc/ssh/sshd_config`. (Docker's published ports bypass
+   `ufw`; only Caddy publishes any, and those are 80/443.)
+3. Install Docker Engine and the Compose plugin from Docker's apt repository
+   (docs.docker.com/engine/install/ubuntu). Optionally add a `deploy` user to the `docker` group
+   and deploy as that user rather than root.
+
+### 3. DNS (you)
+
+A (and AAAA) records for `brain.example.com` **and** `api.brain.example.com` pointing at the
+server. Caddy fetches certificates on first start, so DNS must resolve before step 5.
+
+### 4. Production `.env` (you, on the server)
+
+```bash
+ssh root@your-server 'mkdir -p brainos/infra/deploy'
+scp infra/deploy/.env.example root@your-server:brainos/infra/deploy/.env
+ssh root@your-server 'chmod 600 brainos/infra/deploy/.env'
+```
+
+Then edit it on the server (`nano brainos/infra/deploy/.env`), so the secrets never sit in a
+file on your laptop.
+
+Fill in `BRAINOS_DOMAIN`, `DATABASE_URL`, `ANTHROPIC_API_KEY` and **new** `SESSION_SECRET`,
+`SERVICE_TOKEN` and `WEB_PASSWORD_HASH` (make the hash on your laptop with
+`uv run brainos hash-password` and paste the whole `WEB_PASSWORD_HASH='…'` line: the quotes
+stop Docker reading the `$` signs as variables). The API refuses to start in production
+without these, or with secrets shorter than 32 characters. Set a monthly spend limit for the
+key in the Anthropic Console.
+
+### 5. Deploy (from your laptop)
+
+```bash
+make deploy host=root@your-server
+```
+
+Copies the code, builds both images on the server (a few minutes the first time), runs the
+migrations against Supabase, and starts everything. Then, once only:
+
+```bash
+ssh root@your-server 'cd brainos/infra/deploy && docker compose run --rm api brainos create-user --email you@example.com'
+```
+
+Open `https://brain.example.com` and sign in. Redeploy the same way after every change.
+
+### 6. Your notes, Telegram, MCP, Google
+
+- **Import notes** from your laptop straight into Supabase:
+  `DATABASE_URL='<the Supabase URL>' uv run brainos import ~/notes --inline` (one Haiku call
+  per note to organise it).
+- **Telegram**: set `TELEGRAM_BOT_TOKEN` and `COMPOSE_PROFILES=telegram` in the server's `.env`,
+  redeploy, send `/start`, put the chat ID it replies with in `TELEGRAM_ALLOWED_CHAT_ID`,
+  redeploy. Long polling: no webhook to expose.
+- **MCP server** on your laptop: `BRAINOS_API_URL=https://api.brain.example.com` and the same
+  `SERVICE_TOKEN` in your laptop's `.env`.
+- **Google**: run `uv run brainos connect-google` on your laptop and copy the three
+  `GOOGLE_*` values into the server's `.env`.
+
+### 7. Backups and watching it
+
+- **Database**: Supabase daily backups (7 days on Pro).
+- **Uploaded files** live in the `brainos-prod_blobs` volume. Until there's an automated copy,
+  `docker run --rm -v brainos-prod_blobs:/b -v "$PWD":/out alpine tar czf /out/blobs.tgz -C /b .`
+  makes one; copy it off the box. A nightly job for this (and `brainos export`) is still to do.
+- **Health**: an uptime check on `https://api.brain.example.com/health`; spend on the Runs page;
+  `docker compose logs -f api worker` for logs (rotated by Docker's `local` driver). Briefs
+  arriving each morning are themselves a health check.
+
+### Hardening already in place
+
+- Failed logins are capped (10 per 15 minutes, then 429), and `/auth/*` isn't reachable on the
+  public API host at all.
+- The browser never calls the API: the web server reaches it at `http://api:8000` inside
+  Docker's network.
+- No secrets in images (`.dockerignore`); containers run as non-root users; the worker gets
+  GitHub's binary instead of the Docker socket (which would be root on the host).
+- The worker now logs through the same secret-redacting filter as the API.
 
 ## Sources
 

@@ -226,6 +226,31 @@ def test_repo_config_parses_and_is_read_only_for_github() -> None:
     assert set(by_name["gmail"].tools) == {"create_draft"}  # no send/forward/reply
 
 
+def test_production_mcp_config_matches_dev() -> None:
+    """Images use their own config (no Docker in Docker); only how servers start may differ."""
+    secrets = {"GITHUB_TOKEN": "t", "GOOGLE_REFRESH_TOKEN": "r"}
+    dev = {s.name: s for s in load_mcp_config(REPO_ROOT / "config" / "mcp_servers.yaml", secrets)}
+    prod = {
+        s.name: s
+        for s in load_mcp_config(REPO_ROOT / "config" / "mcp_servers.production.yaml", secrets)
+    }
+    assert set(prod) == set(dev)
+    for name, server in prod.items():
+        assert server.tools == dev[name].tools, name
+        assert (server.transport, server.url, server.auth) == (
+            dev[name].transport,
+            dev[name].url,
+            dev[name].auth,
+        ), name
+    github = prod["github"]
+    assert github.command == "github-mcp-server"
+    assert github.env == {
+        "GITHUB_PERSONAL_ACCESS_TOKEN": "t",
+        "GITHUB_READ_ONLY": "1",
+        "GITHUB_TOOLSETS": "issues",
+    }
+
+
 # --- the agent with external tools -----------------------------------------------------------
 
 

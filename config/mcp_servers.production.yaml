@@ -1,0 +1,60 @@
+# External MCP servers BrainOS may use in production (the Docker images).
+# Must match config/mcp_servers.yaml except for how servers are started:
+# test_production_mcp_config_matches_dev fails if tools or risk levels drift.
+#
+# Only the tools listed under each server are exposed to the agent; anything else the server
+# offers is ignored. Each tool has a risk level:
+#   read            runs freely (results are treated as untrusted data)
+#   write_internal  runs freely, logged (changes only BrainOS's own data)
+#   external        changes something outside BrainOS: always needs your approval first
+# A tool listed without a risk is treated as external.
+#
+# Secrets are never written here: ${NAME} is filled from .env. A server whose secrets are
+# missing is skipped.
+
+servers:
+  calendar:
+    transport: http
+    # Google's endpoint for hosts without interactive approval prompts; BrainOS does its own.
+    url: https://calendarmcp.googleapis.com/mcp/v1self
+    auth: google
+    tools:
+      list_events: {risk: read}
+      search_events: {risk: read}
+      get_event: {risk: read}
+      list_calendars: {risk: read}
+
+  gmail:
+    transport: http
+    url: https://gmailmcp.googleapis.com/mcp/v1self
+    auth: google
+    tools:
+      create_draft:
+        risk: external
+        # Every field that matters is shown, including cc/bcc and attachments.
+        preview: |-
+          Create a Gmail draft (it is NOT sent)
+          To: {to}
+          Cc: {cc}
+          Bcc: {bcc}
+          Subject: {subject}
+          Attachments: {attachments}
+          HTML body: {htmlBody}
+
+          {body}
+
+  github:
+    transport: stdio
+    # GitHub's official server, read-only, issues toolset only. In production the binary is
+    # copied into the app image (infra/docker/app.Dockerfile) instead of run through Docker.
+    command: github-mcp-server
+    args:
+      - stdio
+    env:
+      GITHUB_PERSONAL_ACCESS_TOKEN: ${GITHUB_TOKEN}
+      GITHUB_READ_ONLY: "1"
+      GITHUB_TOOLSETS: issues
+    tools:
+      list_issues: {risk: read}
+      search_issues: {risk: read}
+      issue_read: {risk: read}

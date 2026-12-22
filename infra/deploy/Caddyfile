@@ -1,0 +1,46 @@
+# Caddy in front of BrainOS: automatic HTTPS (Let's Encrypt) for both names.
+# BRAINOS_DOMAIN comes from infra/deploy/.env, e.g. brain.example.com, with DNS A/AAAA
+# records for it and for api.<it> pointing at this server.
+
+(security_headers) {
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+}
+
+# The web app. The browser never calls the API directly: pages, login and the chat stream
+# all go through the Next.js server, which reaches the API inside Docker's network.
+{$BRAINOS_DOMAIN} {
+	import security_headers
+	encode zstd gzip
+	reverse_proxy web:3000
+}
+
+# Public API, for the BrainOS MCP server on your laptop only: the three routes it uses.
+# Everything else (login, chat, approvals...) answers 404 here. Each route still needs
+# SERVICE_TOKEN.
+api.{$BRAINOS_DOMAIN} {
+	import security_headers
+	@mcp_read {
+		method GET
+		path /health /search /notes/*
+	}
+	@mcp_save {
+		method POST
+		path /capture/text
+	}
+	handle @mcp_read {
+		reverse_proxy api:8000
+	}
+	handle @mcp_save {
+		reverse_proxy api:8000
+	}
+	handle {
+		respond 404
+	}
+}

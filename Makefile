@@ -40,6 +40,9 @@ bot: ## Run the Telegram bot (long polling)
 mcp: ## Run the BrainOS MCP server on stdio (normally Claude Desktop/Code start it)
 	uv run brainos-mcp
 
+deploy: ## Deploy to your server: make deploy host=user@server (docs/deploy.md)
+	infra/deploy/deploy.sh "$(host)"
+
 web: ## Run the web app on :3000
 	cd $(WEB) && pnpm dev
 
@@ -60,4 +63,4 @@ test: ## Run all tests (needs `make up`)
 
 check: lint test ## Everything CI runs
 
-.PHONY: help setup up down migrate migration api worker import eval bot mcp web lint fmt test check
+.PHONY: deploy help setup up down migrate migration api worker import eval bot mcp web lint fmt test check

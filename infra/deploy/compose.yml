@@ -1,0 +1,89 @@
+# Production stack for one server (docs/deploy.md, option A). Postgres is Supabase.
+# Run from this folder, with the filled-in .env beside this file (mode 600):
+#   docker compose build
+#   docker compose run --rm api brainos migrate
+#   docker compose up -d
+# The Telegram bot starts only with COMPOSE_PROFILES=telegram in .env.
+name: brainos-prod
+
+x-logging: &logging
+  driver: local # rotated, compressed
+
+x-app: &app
+  image: brainos-app:latest
+  restart: unless-stopped
+  env_file: .env
+  volumes:
+    - blobs:/data/blobs
+  logging: *logging
+
+services:
+  api:
+    <<: *app
+    build:
+      context: ../..
+      dockerfile: infra/docker/app.Dockerfile
+
+  worker:
+    <<: *app
+    command: ["brainos", "worker"]
+    healthcheck:
+      disable: true
+    depends_on:
+      api:
+        condition: service_healthy
+
+  bot:
+    image: brainos-app:latest
+    restart: unless-stopped
+    command: ["brainos-bot"]
+    profiles: ["telegram"]
+    # Only what the bot needs: it is a thin client of the API.
+    environment:
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_ALLOWED_CHAT_ID: ${TELEGRAM_ALLOWED_CHAT_ID:-}
+      SERVICE_TOKEN: ${SERVICE_TOKEN:?set SERVICE_TOKEN in .env}
+      BRAINOS_API_URL: http://api:8000
+      BRAINOS_WEB_URL: https://${BRAINOS_DOMAIN}
+    healthcheck:
+      disable: true
+    logging: *logging
+    depends_on:
+      api:
+        condition: service_healthy
+
+  web:
+    image: brainos-web:latest
+    build:
+      context: ../..
+      dockerfile: infra/docker/web.Dockerfile
+    restart: unless-stopped
+    environment:
+      BRAINOS_API_URL: http://api:8000
+    logging: *logging
+    depends_on:
+      api:
+        condition: service_healthy
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      BRAINOS_DOMAIN: ${BRAINOS_DOMAIN:?set BRAINOS_DOMAIN in .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    logging: *logging
+    depends_on:
+      - web
+      - api
+
+volumes:
+  blobs:
+  caddy_data:
+  caddy_config:

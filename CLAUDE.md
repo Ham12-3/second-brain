@@ -9,8 +9,9 @@ second-brain: capture → organise (PARA) → remember → answer with citations
 Memory and retrieval quality come first, so they are tested and evaluated.
 
 Built phase by phase. **Stop at the end of each phase for review**; don't start the next one
-until the user says so. Current phase: **6 (Polish), done, awaiting review.** All planned phases
-are built; deploying (docs/deploy.md) is next.
+until the user says so. Current phase: **6 (Polish), done.** Deploy option A (Supabase + one
+VPS) is built in `infra/` and tested locally; the user creates the Supabase project and server
+(docs/deploy.md runbook).
 
 ## Commands
 
@@ -26,6 +27,7 @@ make check     # lint + test (what CI runs)
 make worker    # background worker (Procrastinate): captures, imports, scheduled briefs
 make bot       # Telegram bot (needs TELEGRAM_BOT_TOKEN, SERVICE_TOKEN; API running)
 make mcp       # BrainOS MCP server on stdio (Claude Desktop/Code normally launch it)
+make deploy host=user@server   # rsync + build + migrate + restart on the server (infra/deploy)
 make import dir=~/notes              # queue a markdown folder (or: brainos import DIR --inline)
 make eval                            # retrieval evals, no model calls
 make eval answers=1                  # + agent answers and LLM judge (costs money)
@@ -84,6 +86,8 @@ apps/mcp-server/      BrainOS MCP server (brainos_mcp): stdio, thin client of th
   agent/usage_meter.py  costs model calls made outside the agent loop (ADR 0011)
   api/runs.py         runs, steps and costs by day/agent/model
 docs/architecture.md  how it fits together; docs/decisions/ = ADRs
+infra/docker/         production images (app: API/worker/bot; web); infra/deploy/ = compose,
+                      Caddyfile, .env.example, deploy.sh; docs/deploy.md = runbook
 ```
 
 ## Conventions
@@ -149,3 +153,10 @@ docs/architecture.md  how it fits together; docs/decisions/ = ADRs
 - Bot tests live in `apps/bot/tests` without `__init__.py` (both test dirs can't be packages
   named `tests`).
 - The queue retries only transient errors (`jobs/tasks.py::TRANSIENT_ERRORS`).
+- Production reads `config/mcp_servers.production.yaml` (GitHub as a binary, no Docker in
+  Docker). Change tools/risks in both files; `test_production_mcp_config_matches_dev` checks.
+- `WEB_PASSWORD_HASH` contains `$`: keep it single-quoted in any `.env` Docker Compose reads.
+- The production Compose project is `brainos-prod`; the dev one (Postgres) is `brainos`. Keep
+  them distinct or a `down` in one can touch the other's containers and network.
+- The web app's product name is cached ("use cache"): for about a minute after a fresh deploy
+  it shows the fallback "Second brain".
