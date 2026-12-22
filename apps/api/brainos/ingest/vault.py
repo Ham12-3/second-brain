@@ -10,7 +10,9 @@ from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from brainos.agent import usage_meter
 from brainos.db.enums import SourceKind
+from brainos.db.models import Item
 from brainos.memory.organise import organise_note
 from brainos.memory.write import WriteDeps, capture_text, mark_failed, process_item
 
@@ -110,10 +112,22 @@ async def process_one(
     """Process one item in its own transaction; record failure without losing the item.
 
     Returns the note id on success (None when the failure was recorded in `report`)."""
+    with usage_meter.metering() as calls:
+        return await _process_one(sessionmaker, item_id, deps, report, calls)
+
+
+async def _process_one(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    item_id: uuid.UUID,
+    deps: WriteDeps,
+    report: ImportReport | None,
+    calls: list[usage_meter.MeteredCall],
+) -> uuid.UUID | None:
     async with sessionmaker() as session:
         try:
             note = await process_item(session, item_id, deps)
             note_id = note.id
+            usage_meter.save(session, note.user_id, calls, label=f"Process: {note.title}")
             await session.commit()
             if report is not None:
                 report.processed += 1
@@ -122,6 +136,15 @@ async def process_one(
             await session.rollback()
             async with sessionmaker() as failure_session:
                 await mark_failed(failure_session, item_id, exc)
+                item = await failure_session.get(Item, item_id)
+                if item is not None:  # failed calls still cost money
+                    usage_meter.save(
+                        failure_session,
+                        item.user_id,
+                        calls,
+                        label=f"Process item {item_id}",
+                        error=f"{type(exc).__name__}: {exc}",
+                    )
                 await failure_session.commit()
             if report is None:
                 raise

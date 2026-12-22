@@ -7,12 +7,14 @@ plain data; `memory/graph.py` applies it (entity resolution, fact conflicts, tas
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Protocol
 
 from anthropic import AsyncAnthropic
 
+from brainos.agent import usage_meter
 from brainos.agent.prompts import load_prompt
 
 MAX_NOTE_CHARS = 30_000
@@ -149,6 +151,7 @@ class ClaudeOrganiser:
         self.prompt = load_prompt("organise")
 
     async def organise(self, note: NoteInput) -> Organised | None:
+        started = time.monotonic()
         async with self._client.messages.stream(
             model=self._model,
             max_tokens=16_000,
@@ -159,6 +162,7 @@ class ClaudeOrganiser:
             messages=[{"role": "user", "content": render_input(note)}],
         ) as stream:
             message = await stream.get_final_message()
+        usage_meter.record("organise", message, started, self.prompt.id)
         if message.stop_reason in ("refusal", "max_tokens"):
             return None
         raw = "".join(b.text for b in message.content if b.type == "text")

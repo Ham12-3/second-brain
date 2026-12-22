@@ -12,7 +12,7 @@ from sqlalchemy import text
 
 from brainos import __version__
 from brainos.agent.orchestrator import Orchestrator
-from brainos.api import approvals, auth, briefs, capture, chat, library
+from brainos.api import approvals, auth, briefs, capture, chat, library, runs
 from brainos.api.briefs import EnqueueBrief
 from brainos.api.capture import Enqueue
 from brainos.api.chat import OrchestratorFactory
@@ -111,6 +111,7 @@ def create_app(
     app.include_router(library.router)
     app.include_router(approvals.router)
     app.include_router(briefs.router)
+    app.include_router(runs.router)
 
     @app.get("/health", response_model=HealthResponse)
     async def health(request: Request) -> HealthResponse:

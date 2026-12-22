@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import base64
 import re
+import time
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol
@@ -21,6 +22,7 @@ from typing import Any, Protocol
 from anthropic import AsyncAnthropic
 from anthropic.types import DocumentBlockParam, WebFetchTool20260318Param
 
+from brainos.agent import usage_meter
 from brainos.agent.prompts import load_prompt
 
 
@@ -81,6 +83,7 @@ class ClaudeUrlFetcher:
             # Direct fetch only (no code-execution filtering): we want the raw text.
             "allowed_callers": ["direct"],
         }
+        started = time.monotonic()
         response = await self._client.messages.create(
             model=self._model,
             max_tokens=1024,
@@ -89,6 +92,7 @@ class ClaudeUrlFetcher:
             tools=[tool],
             messages=[{"role": "user", "content": f"Fetch this URL: {url}"}],
         )
+        usage_meter.record("fetch_url", response, started, self._prompt.id)
         result = _fetch_result(list(response.content))
         if result.get("type") == "web_fetch_tool_result_error":
             code = result.get("error_code", "unknown")
@@ -135,6 +139,7 @@ class ClaudePdfReader:
         if filename:
             document["title"] = filename
         # Large outputs need streaming (SDK timeout guard); the final message is all we use.
+        started = time.monotonic()
         async with self._client.messages.stream(
             model=self._model,
             max_tokens=64_000,
@@ -151,6 +156,7 @@ class ClaudePdfReader:
             ],
         ) as stream:
             message = await stream.get_final_message()
+        usage_meter.record("read_pdf", message, started, self._prompt.id)
         if message.stop_reason == "refusal":
             raise ExtractionError("The PDF could not be processed.")
         markdown = "".join(b.text for b in message.content if b.type == "text").strip()

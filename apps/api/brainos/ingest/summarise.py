@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import re
+import time
 from typing import Protocol
 
 from anthropic import AsyncAnthropic
 
+from brainos.agent import usage_meter
 from brainos.agent.prompts import load_prompt
 
 MAX_INPUT_CHARS = 24_000
@@ -40,6 +42,7 @@ class ClaudeSummariser:
         self._prompt = load_prompt("summarise")
 
     async def summarise(self, title: str, body: str) -> str:
+        started = time.monotonic()
         response = await self._client.messages.create(
             model=self._model,
             max_tokens=400,
@@ -57,6 +60,7 @@ class ClaudeSummariser:
                 }
             ],
         )
+        usage_meter.record("summarise", response, started, self._prompt.id)
         if response.stop_reason == "refusal":
             return await ExtractiveSummariser().summarise(title, body)
         text = "".join(b.text for b in response.content if b.type == "text").strip()

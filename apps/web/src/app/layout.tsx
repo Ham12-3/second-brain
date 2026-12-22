@@ -58,6 +58,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             <Link href="/approvals" className="text-muted-foreground hover:text-foreground">
               Approvals
             </Link>
+            <Link href="/runs" className="text-muted-foreground hover:text-foreground">
+              Runs
+            </Link>
             <form action={logout} className="ml-auto">
               <button type="submit" className="text-muted-foreground hover:text-foreground">
                 Sign out

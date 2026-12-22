@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from collections.abc import Sequence
 from typing import Any, Protocol
 
 from anthropic import AsyncAnthropic
 
+from brainos.agent import usage_meter
 from brainos.agent.prompts import load_prompt
 from brainos.ingest.chunking import ChunkDraft
 
@@ -107,6 +109,7 @@ class ClaudeEnricher:
             f'<passage number="{c.ordinal}" section="{c.context}">\n{c.content}\n</passage>'
             for c in chunks
         )
+        started = time.monotonic()
         response = await self._client.messages.create(
             model=self._model,
             max_tokens=8000,
@@ -125,6 +128,7 @@ class ClaudeEnricher:
                 }
             ],
         )
+        usage_meter.record("enrich", response, started, self._prompt.id)
         if response.stop_reason in ("refusal", "max_tokens"):
             return {}
         raw = "".join(b.text for b in response.content if b.type == "text")

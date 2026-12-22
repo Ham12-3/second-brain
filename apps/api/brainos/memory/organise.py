@@ -6,6 +6,7 @@ import uuid
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from brainos.agent import usage_meter
 from brainos.db.models import Note
 from brainos.memory.graph import ApplyReport, apply_organised, known_entities_for, para_refs
 from brainos.memory.organiser import ClaudeOrganiser, NoteInput, Organiser
@@ -21,7 +22,9 @@ async def organise_note(
     known = await known_entities_for(session, note.user_id, note.title, note.body)
     refs = await para_refs(session, note.user_id)
     when = (note.occurred_at or note.created_at).date()
-    result = await organiser.organise(NoteInput(note.title, note.body, when, known, refs))
+    with usage_meter.metering() as calls:
+        result = await organiser.organise(NoteInput(note.title, note.body, when, known, refs))
+    usage_meter.save(session, note.user_id, calls, label=f"Organise: {note.title}")
     if result is None:
         return None
     version = organiser.prompt.id if isinstance(organiser, ClaudeOrganiser) else "custom"

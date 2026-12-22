@@ -13,6 +13,7 @@ import procrastinate
 import sqlalchemy.exc
 from procrastinate.exceptions import AlreadyEnqueued
 
+from brainos.agent import usage_meter
 from brainos.config import get_settings
 from brainos.db.enums import BriefKind
 from brainos.db.models import Note
@@ -80,7 +81,9 @@ async def reindex_note_task(note_id: str) -> None:
         note = await session.get(Note, uuid.UUID(note_id), with_for_update=True)
         if note is None:
             return
-        await reindex_note(session, note, _deps())
+        with usage_meter.metering() as calls:
+            await reindex_note(session, note, _deps())
+        usage_meter.save(session, note.user_id, calls, label=f"Re-index edit: {note.title}")
         await session.commit()
     await organise_one(_db().sessionmaker, uuid.UUID(note_id), _deps())
 

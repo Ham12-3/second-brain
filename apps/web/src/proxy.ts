@@ -18,5 +18,6 @@ export const config = {
     "/entities/:path*",
     "/approvals/:path*",
     "/briefs/:path*",
+    "/runs/:path*",
   ],
 };
