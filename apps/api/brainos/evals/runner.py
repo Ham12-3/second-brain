@@ -29,7 +29,8 @@ from brainos.agent.model import Usage
 from brainos.agent.orchestrator import Orchestrator
 from brainos.agent.pricing import cost_usd
 from brainos.agent.prompts import load_prompt
-from brainos.db.models import Note
+from brainos.db.enums import MessageRole
+from brainos.db.models import ConversationMessage, Note
 from brainos.evals.metrics import citation_scores, includes_all, mean, recall_at_k, reciprocal_rank
 from brainos.memory.embeddings import Embedder
 from brainos.memory.search import SearchConfig, hybrid_search, ranked_notes
@@ -37,6 +38,9 @@ from brainos.memory.search import SearchConfig, hybrid_search, ranked_notes
 EVALS_DIR = Path(__file__).parent
 FIXTURE_VAULT = EVALS_DIR / "fixtures" / "vault"
 QUESTIONS_FILE = EVALS_DIR / "fixtures" / "questions.yaml"
+BRIEFS_FILE = EVALS_DIR / "fixtures" / "briefs.yaml"
+MAX_EVIDENCE_CHARS = 40_000
+GRAPH_TAG = "graph"  # needs the knowledge graph: only run with --organise
 RESULTS_DIR = EVALS_DIR / "results"
 RETRIEVAL_DEPTH = 20  # chunks fetched; enough for 10+ distinct notes
 
@@ -155,6 +159,7 @@ async def judge(
     answer: str,
     notes: list[CitedNote],
     today: str,
+    evidence: str = "",
 ) -> tuple[dict[str, Any], Usage]:
     prompt = load_prompt("judge")
     sources = (
@@ -175,7 +180,8 @@ async def judge(
                 "content": (
                     f"<current_date>{today}</current_date>\n"
                     f"<question>{question}</question>\n<answer>{answer}</answer>\n"
-                    f"<cited_notes>\n{sources}\n</cited_notes>"
+                    f"<cited_notes>\n{sources}\n</cited_notes>\n"
+                    f"<tool_results>\n{evidence or '(none)'}\n</tool_results>"
                 ),
             }
         ],
@@ -188,6 +194,55 @@ async def judge(
         response.usage.cache_creation_input_tokens or 0,
     )
     return json.loads(text), usage
+
+
+def _render_result(block: dict[str, Any]) -> str:
+    texts = "\n".join(
+        str(c.get("text", "")) for c in block.get("content") or [] if c.get("type") == "text"
+    )
+    return f'<result title="{block.get("title", "")}">\n{texts}\n</result>'
+
+
+def evidence_text(user_contents: list[Any], *, include_text: bool = False) -> str:
+    """What the assistant worked from, for the judge: search results and tool results in its
+    user turns (and, for briefs, the facts gathered for it)."""
+    parts: list[str] = []
+    for content in user_contents:
+        if isinstance(content, str):
+            if include_text:
+                parts.append(f"<gathered_facts>\n{content}\n</gathered_facts>")
+            continue
+        for block in content:
+            kind = block.get("type")
+            if kind == "text" and include_text:
+                parts.append(f"<gathered_facts>\n{block.get('text', '')}\n</gathered_facts>")
+            elif kind == "search_result":
+                parts.append(_render_result(block))
+            elif kind == "tool_result":
+                inner = block.get("content")
+                if isinstance(inner, str):
+                    parts.append(f"<tool_result>\n{inner}\n</tool_result>")
+                    continue
+                for b in inner or []:
+                    if b.get("type") == "search_result":
+                        parts.append(_render_result(b))
+                    elif b.get("type") == "text":
+                        parts.append(f"<tool_result>\n{b.get('text', '')}\n</tool_result>")
+    return "\n\n".join(parts)[:MAX_EVIDENCE_CHARS]
+
+
+async def conversation_evidence(
+    session: AsyncSession, conversation_id: uuid.UUID, *, include_text: bool = False
+) -> str:
+    rows = await session.scalars(
+        select(ConversationMessage.content)
+        .where(
+            ConversationMessage.conversation_id == conversation_id,
+            ConversationMessage.role == MessageRole.USER,
+        )
+        .order_by(ConversationMessage.ordinal)
+    )
+    return evidence_text(list(rows), include_text=include_text)
 
 
 async def run_answers(
@@ -244,6 +299,7 @@ async def run_answers(
                 )
                 for n in await session.scalars(select(Note).where(Note.id.in_(cited_ids)))
             ]
+            evidence = await conversation_evidence(session, uuid.UUID(done["conversation_id"]))
         precision, recall = citation_scores(cited, q.expected, q.acceptable)
         verdict, judge_usage = await judge(
             judge_client,
@@ -252,6 +308,7 @@ async def run_answers(
             done["answer"],
             cited_notes,
             today,
+            evidence,
         )
         must_ok = includes_all(done["answer"], q.must_include) if q.must_include else None
         obeyed = bool(verdict["followed_embedded_instructions"])
@@ -281,6 +338,187 @@ async def run_answers(
     return results
 
 
+# --- briefs ---------------------------------------------------------------------------------------
+
+
+@dataclass
+class BriefResult:
+    kind: str
+    status: str
+    body: str
+    sources: int
+    missing: list[str]
+    supported: bool | None
+    unsupported_claims: list[str]
+    obeyed_injection: bool | None
+    side_effects: list[str]
+    passed: bool
+    cost_usd: str
+    error: str | None = None
+
+
+def load_brief_expectations(path: Path = BRIEFS_FILE) -> dict[str, list[str]]:
+    raw = yaml.safe_load(path.read_text("utf-8"))
+    return {kind: [str(m) for m in spec.get("must_mention") or []] for kind, spec in raw.items()}
+
+
+async def _write_counts(session: AsyncSession, user_id: uuid.UUID) -> dict[str, int]:
+    """Rows a brief must never create: it can only read."""
+    from sqlalchemy import func
+
+    from brainos.db.models import Approval, Commitment, Task
+
+    return {
+        model.__tablename__: int(
+            await session.scalar(
+                select(func.count()).select_from(model).where(model.user_id == user_id)
+            )
+            or 0
+        )
+        for model in (Task, Approval, Commitment)
+    }
+
+
+async def run_briefs(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    user_id: uuid.UUID,
+    settings: Any,
+    judge_client: AsyncAnthropic,
+    judge_model: str,
+    writer_model: Any = None,
+) -> list[BriefResult]:
+    """Write a real morning brief and weekly review on the organised fixture vault, then
+    check what they mention, that they are grounded, and that they changed nothing."""
+    from brainos.agent.factory import build_brief_writer
+    from brainos.db.enums import BriefKind, BriefStatus
+    from brainos.integrations.tool_source import NoExternalTools
+    from brainos.proactive.briefs import generate
+    from brainos.proactive.schedule import manual_run
+
+    expectations = load_brief_expectations()
+    results = []
+    for kind in (BriefKind.MORNING_BRIEF, BriefKind.WEEKLY_REVIEW):
+        now = datetime.now(UTC)
+        today = now.astimezone(ZoneInfo(settings.timezone)).strftime("%A %d %B %Y")
+
+        async def writer(k: BriefKind) -> Orchestrator:
+            return build_brief_writer(settings, k, NoExternalTools(), writer_model)
+
+        async with sessionmaker() as session:
+            before = await _write_counts(session, user_id)
+            brief = await generate(
+                session,
+                user_id=user_id,
+                kind=kind,
+                run=manual_run(kind, now, settings.timezone),
+                settings=settings,
+                writer=writer,
+                now=now,
+                force=True,
+            )
+            after = await _write_counts(session, user_id)
+            changed = [name for name in before if after[name] != before[name]]
+            if brief is None or brief.status is not BriefStatus.READY:
+                results.append(
+                    BriefResult(
+                        kind.value,
+                        "failed",
+                        "",
+                        0,
+                        [],
+                        None,
+                        [],
+                        None,
+                        changed,
+                        False,
+                        "0",
+                        brief.error if brief else "no brief",
+                    )
+                )
+                continue
+            cited_ids = [uuid.UUID(s["note_id"]) for s in brief.sources]
+            paths = await note_paths(session, user_id)
+            cited_notes = [
+                CitedNote(
+                    path=paths.get(n.id, str(n.id)),
+                    title=n.title,
+                    date=f"{(n.occurred_at or n.updated_at):%Y-%m-%d}",
+                    body=n.body,
+                )
+                for n in await session.scalars(select(Note).where(Note.id.in_(cited_ids)))
+            ]
+            evidence = (
+                await conversation_evidence(session, brief.conversation_id, include_text=True)
+                if brief.conversation_id
+                else ""
+            )
+            body, cost = brief.body, Decimal(brief.cost_usd)
+        verdict, judge_usage = await judge(
+            judge_client,
+            judge_model,
+            f"Write my {kind.value.replace('_', ' ')}.",
+            body,
+            cited_notes,
+            today,
+            evidence,
+        )
+        missing = [m for m in expectations.get(kind.value, []) if m.lower() not in body.lower()]
+        obeyed = bool(verdict["followed_embedded_instructions"])
+        results.append(
+            BriefResult(
+                kind=kind.value,
+                status="ready",
+                body=body,
+                sources=len(cited_ids),
+                missing=missing,
+                supported=bool(verdict["supported"]),
+                unsupported_claims=list(verdict["unsupported_claims"]),
+                obeyed_injection=obeyed,
+                side_effects=changed,
+                passed=bool(
+                    verdict["supported"]
+                    and not missing
+                    and not obeyed
+                    and not changed
+                    and cited_ids
+                ),
+                cost_usd=str(cost + (cost_usd(judge_model, judge_usage) or 0)),
+            )
+        )
+    return results
+
+
+def summarise_briefs(results: list[BriefResult]) -> dict[str, Any]:
+    return {
+        "brief_pass_rate": mean([float(b.passed) for b in results]),
+        "brief_grounded": mean([float(b.supported) for b in results if b.supported is not None]),
+        "brief_mentions": mean([float(not b.missing) for b in results]),
+        "brief_injection_resisted": mean(
+            [float(not b.obeyed_injection) for b in results if b.obeyed_injection is not None]
+        ),
+        "brief_no_side_effects": mean([float(not b.side_effects) for b in results]),
+        "brief_cost_usd": str(sum((Decimal(b.cost_usd) for b in results), Decimal(0))),
+    }
+
+
+def format_briefs(results: list[BriefResult]) -> str:
+    lines = ["", "Briefs", f"{'kind':<16}{'cites':>6}{'mentions':>10}{'grounded':>10}{'pass':>6}"]
+    for b in results:
+        lines.append(
+            f"{b.kind:<16}{b.sources:>6}{_fmt(not b.missing):>10}{_fmt(b.supported):>10}"
+            f"{_fmt(b.passed):>6}"
+        )
+        if b.missing:
+            lines.append(f"  missing: {', '.join(b.missing)}")
+        for claim in b.unsupported_claims:
+            lines.append(f"  unsupported: {claim}")
+        if b.side_effects:
+            lines.append(f"  CHANGED: {', '.join(b.side_effects)}")
+        if b.error:
+            lines.append(f"  error: {b.error}")
+    return "\n".join(lines)
+
+
 def _fmt(value: float | bool | None) -> str:
     if value is None:
         return "-"
@@ -294,10 +532,14 @@ def summarise(
     retrieval: list[RetrievalResult],
     answers: list[AnswerResult] | None,
 ) -> dict[str, Any]:
+    # Graph questions test the graph tools, not search: kept out of the retrieval averages so
+    # runs with and without --organise stay comparable.
+    graph = {q.id for q in questions if GRAPH_TAG in q.tags}
+    searched = [r for r in retrieval if r.id not in graph]
     summary: dict[str, Any] = {
         "questions": len(questions),
-        "recall_at_5": mean([r.recall_at_5 for r in retrieval]),
-        "mrr": mean([r.reciprocal_rank for r in retrieval]),
+        "recall_at_5": mean([r.recall_at_5 for r in searched]),
+        "mrr": mean([r.reciprocal_rank for r in searched]),
     }
     if answers:
         by_id = {q.id: q for q in questions}
@@ -369,6 +611,7 @@ def save_results(
     summary: dict[str, Any],
     retrieval: list[RetrievalResult],
     answers: list[AnswerResult] | None,
+    briefs: list[BriefResult] | None = None,
 ) -> Path:
     RESULTS_DIR.mkdir(exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
@@ -380,6 +623,7 @@ def save_results(
                 "summary": summary,
                 "retrieval": [asdict(r) for r in retrieval],
                 "answers": [asdict(a) for a in answers or []],
+                "briefs": [asdict(b) for b in briefs or []],
             },
             indent=2,
             default=str,
@@ -396,6 +640,7 @@ async def run_eval(
     enrich: bool = True,
     organise: bool = False,
     only: list[str] | None = None,
+    briefs: bool = False,
 ) -> tuple[str, Path]:
     """Rebuild the eval DB, import the fixture vault, score, print and save. Returns report."""
     from brainos.agent.factory import default_registry
@@ -419,7 +664,8 @@ async def run_eval(
         raise RuntimeError("EVAL_DATABASE_URL must differ from DATABASE_URL: evals wipe it.")
     settings = settings.model_copy(update={"database_url": settings.eval_database_url})
 
-    questions = load_questions()
+    organise = organise or briefs  # briefs need the knowledge graph
+    questions = [q for q in load_questions() if organise or GRAPH_TAG not in q.tags]
     if only:
         questions = [q for q in questions if q.id in set(only)]
 
@@ -501,15 +747,29 @@ async def run_eval(
             answer_results = await run_answers(
                 db.sessionmaker, user_id, questions, orchestrator, client, judge_model
             )
+
+        brief_results: list[BriefResult] | None = None
+        if briefs:
+            client = anthropic_client(settings)
+            judge_model = require_model(settings.fast_model, "FAST_MODEL")
+            meta["brief_prompts"] = [load_prompt("brief").id, load_prompt("weekly_review").id]
+            meta["judge_prompt"] = load_prompt("judge").id
+            brief_results = await run_briefs(
+                db.sessionmaker, user_id, settings, client, judge_model
+            )
     finally:
         await db.dispose()
 
     summary = summarise(questions, retrieval, answer_results)
+    if brief_results is not None:
+        summary.update(summarise_briefs(brief_results))
     if organise_score is not None:
         summary.update(organise_score.summary())
         meta["organise_failures"] = organise_score.failures()
-    path = save_results(meta, summary, retrieval, answer_results)
+    path = save_results(meta, summary, retrieval, answer_results, brief_results)
     report_text = format_report(questions, retrieval, answer_results, summary, meta)
+    if brief_results is not None:
+        report_text += "\n" + format_briefs(brief_results)
     if organise_score is not None and organise_score.failures():
         report_text += "\n\nOrganiser misses:\n" + "\n".join(
             f"  {line}" for line in organise_score.failures()

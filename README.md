@@ -53,6 +53,40 @@ catch up when the worker comes back within a grace window. Write one now with
 `uv run brainos brief morning|weekly|commitments`. The writers can only read: nothing in your
 notes can make them send or change anything.
 
+## Using BrainOS from Claude Desktop and Claude Code (MCP)
+
+`brainos-mcp` is a small MCP server (stdio) with three tools: `search_memory`, `get_note` and
+`save_note` (saves to the inbox; the worker files it). It talks to the BrainOS API, so the API
+must be running, and reads `BRAINOS_API_URL` and `SERVICE_TOKEN` from `.env`.
+
+Claude Code:
+
+```bash
+claude mcp add brainos --scope user -- uv run --directory /path/to/second-brain brainos-mcp
+```
+
+Claude Desktop (`claude_desktop_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "brainos": {
+      "command": "uv",
+      "args": ["run", "--directory", "/path/to/second-brain", "brainos-mcp"]
+    }
+  }
+}
+```
+
+Give the full path to `uv` (`which uv`) if Claude Desktop can't find it.
+
+## Runs and costs
+
+The **Runs** page lists every model call BrainOS makes (chat answers, briefs, and the
+background summarise, enrich, organise and reading calls) with tokens, time and cost, plus
+spend per day, per agent and per model. Costs are estimates from list prices in
+`agent/pricing.py`.
+
 ## Connecting Google (Gmail drafts, Calendar)
 
 BrainOS uses Google's official Gmail and Calendar MCP servers with your own OAuth client.
@@ -85,6 +119,8 @@ Anything that would change something outside BrainOS (today: Gmail drafts) waits
 
 ## Docs
 
+- [docs/deploy.md](docs/deploy.md): production deploy plan (options, costs, steps)
+
 - [Architecture](docs/architecture.md)
 - [Decision records](docs/decisions/)
 - [CLAUDE.md](CLAUDE.md): commands and conventions
@@ -99,4 +135,4 @@ Anything that would change something outside BrainOS (today: Gmail drafts) waits
 | 3 | Auto-organise: PARA, entities, commitments, markdown export | done |
 | 4 | Actions with approvals: MCP clients, audit log | done |
 | 5 | Proactive agents: morning brief, weekly review, commitment tracker | done |
-| 6 | Polish: MCP server, cost tracking, deploy | next |
+| 6 | Polish: MCP server, cost tracking, more evals, deploy plan | done |

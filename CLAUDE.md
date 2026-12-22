@@ -9,7 +9,8 @@ second-brain: capture → organise (PARA) → remember → answer with citations
 Memory and retrieval quality come first, so they are tested and evaluated.
 
 Built phase by phase. **Stop at the end of each phase for review**; don't start the next one
-until the user says so. Current phase: **5 (Proactive agents), done, awaiting review.**
+until the user says so. Current phase: **6 (Polish), done, awaiting review.** All planned phases
+are built; deploying (docs/deploy.md) is next.
 
 ## Commands
 
@@ -24,10 +25,13 @@ make lint      # ruff, ruff format --check, mypy --strict, eslint, prettier, tsc
 make check     # lint + test (what CI runs)
 make worker    # background worker (Procrastinate): captures, imports, scheduled briefs
 make bot       # Telegram bot (needs TELEGRAM_BOT_TOKEN, SERVICE_TOKEN; API running)
+make mcp       # BrainOS MCP server on stdio (Claude Desktop/Code normally launch it)
 make import dir=~/notes              # queue a markdown folder (or: brainos import DIR --inline)
 make eval                            # retrieval evals, no model calls
 make eval answers=1                  # + agent answers and LLM judge (costs money)
 uv run brainos eval --organise       # + organise the vault and score the organiser (cents)
+uv run brainos eval --briefs         # + organise, then write and judge both briefs (~15p)
+uv run brainos eval --answers --briefs   # everything, incl. the 6 graph questions (~$1)
 uv run brainos organise [--all]      # backfill PARA + knowledge graph for existing notes
 uv run brainos export ~/BrainOS-export   # markdown, one file per note, PARA folders
 uv run brainos connect-google        # one-time Google sign-in (Gmail drafts, Calendar read)
@@ -76,7 +80,9 @@ config/mcp_servers.yaml  which external servers/tools exist and their risk level
 apps/api/tests/       pytest; real Postgres; each test rolls back
 apps/web/             Next.js 16 (App Router, Cache Components on), Tailwind 4, shadcn/ui, Vitest
 apps/bot/             Telegram bot: thin HTTP client of the API (brainos_bot package)
-apps/mcp-server/      BrainOS MCP server (Phase 6)
+apps/mcp-server/      BrainOS MCP server (brainos_mcp): stdio, thin client of the API
+  agent/usage_meter.py  costs model calls made outside the agent loop (ADR 0011)
+  api/runs.py         runs, steps and costs by day/agent/model
 docs/architecture.md  how it fits together; docs/decisions/ = ADRs
 ```
 
@@ -115,6 +121,11 @@ docs/architecture.md  how it fits together; docs/decisions/ = ADRs
 - **Background agents are read-only** (ADR 0010): brief writers get only `read` tools
   (`factory.read_only_registry` + `BRIEF_TOOL_SERVERS`). Gather facts in code, pass them as
   `search_result` blocks; don't give a scheduled agent a tool that changes anything.
+- **Every model call is costed** (ADR 0011): a new Claude call outside the agent loop must call
+  `usage_meter.record(...)`, and its entry point must run it inside `usage_meter.metering()`
+  and `save()` the calls, or the Runs page undercounts.
+- **New enum value = hand-written migration** for its CHECK constraint (use `op.f()` for the
+  name); `test_enum_check_constraints_match_the_enums` fails until it exists.
 - **Graph rules live in code** (`memory/graph.py`, ADR 0008): facts are never deleted (newer
   supersedes), tasks/commitments never deleted, hand-set PARA (`para_locked`) never changed.
   Change the organiser prompt by adding `organise.vN.md` and run `brainos eval --organise`.

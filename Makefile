@@ -60,4 +60,4 @@ test: ## Run all tests (needs `make up`)
 
 check: lint test ## Everything CI runs
 
-.PHONY: help setup up down migrate migration api worker import eval bot web lint fmt test check
+.PHONY: help setup up down migrate migration api worker import eval bot mcp web lint fmt test check

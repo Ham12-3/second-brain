@@ -350,6 +350,7 @@ def _eval(args: argparse.Namespace) -> int:
             enrich=not args.no_enrich,
             organise=args.organise,
             only=args.only.split(",") if args.only else None,
+            briefs=args.briefs,
         )
     )
     print(report)
@@ -422,6 +423,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--organise",
         action="store_true",
         help="Organise the fixture vault on import and score the organiser (a few cents)",
+    )
+    p.add_argument(
+        "--briefs",
+        action="store_true",
+        help="Organise, then write and judge a morning brief and weekly review (about 15p)",
     )
     p.set_defaults(func=_eval)
 

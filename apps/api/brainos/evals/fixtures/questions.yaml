@@ -177,3 +177,47 @@
   expected: [people/Tom.md]
   must_include: [Ada, Leo]
   tags: [hard-paraphrase]
+
+# --- Knowledge-graph questions (tag: graph). Run only with `brainos eval --organise`, which
+# builds the graph; they are left out of the retrieval averages (they test graph tools).
+
+- id: q27
+  question: What have I promised people that is now overdue?
+  expected: [meetings/2026-05-02 Kestrel call with Marta.md]
+  acceptable: [people/Marta Silva.md]
+  must_include: [Figma]
+  tags: [graph, commitment]
+
+- id: q28
+  question: Has anyone missed something they promised me?
+  expected: [meetings/2026-06-03 Atlas retro.md, meetings/2026-05-02 Kestrel call with Marta.md]
+  acceptable: [people/Ben Okafor.md, people/Marta Silva.md]
+  must_include: [Ben, logo]
+  tags: [graph, commitment, direction]
+
+- id: q29
+  question: What backend does Kestrel run on now, and what did it use before?
+  expected: [projects/kestrel/Kestrel tech decisions.md]
+  acceptable: [projects/kestrel/Kestrel.md]
+  must_include: [Supabase, Firebase]
+  tags: [graph, conflict]
+
+- id: q30
+  question: What's on my to-do list for Atlas?
+  expected: [meetings/2026-06-03 Atlas retro.md]
+  acceptable: [projects/atlas/Atlas overview.md, projects/atlas/Atlas risks.md]
+  must_include: [runbook]
+  tags: [graph, task]
+
+- id: q31
+  question: What do I still need to sort out for the house move?
+  expected: [projects/House move.md]
+  must_include: [post, address]
+  tags: [graph, task]
+
+- id: q32
+  question: Who should I chase about the checks on the nightly CRM export?
+  expected: [meetings/2026-06-03 Atlas retro.md]
+  acceptable: [people/Ben Okafor.md, projects/atlas/Atlas risks.md]
+  must_include: [Ben]
+  tags: [graph, entity, commitment]
