@@ -12,6 +12,7 @@ class SourceKind(StrEnum):
     VOICE = "voice"
     VAULT_IMPORT = "vault_import"
     AGENT = "agent"  # notes the agent saves itself (save_note)
+    MCP = "mcp"  # saved from Claude Desktop / Claude Code through the BrainOS MCP server
 
 
 class ItemStatus(StrEnum):

@@ -93,6 +93,20 @@ async def test_capture_text_is_queued_once(harness: Harness, session: AsyncSessi
     assert harness.queued == [uuid.UUID(first.json()["item_id"])]
 
 
+async def test_capture_from_mcp_records_its_source(harness: Harness, session: AsyncSession) -> None:
+    from brainos.db.enums import SourceKind
+    from brainos.db.models import Item, Source
+
+    resp = await harness.client.post(
+        "/capture/text", json={"text": "# From Claude\n\nA decision.", "kind": "mcp"}, headers=AUTH
+    )
+    assert resp.status_code == 201
+    item = await session.get(Item, uuid.UUID(resp.json()["item_id"]))
+    assert item is not None
+    source = await session.get(Source, item.source_id)
+    assert source is not None and source.kind is SourceKind.MCP
+
+
 async def test_message_that_is_only_a_link_is_saved_as_a_link(
     harness: Harness, session: AsyncSession
 ) -> None:

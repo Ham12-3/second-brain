@@ -157,3 +157,26 @@ async def test_entity_names_unique_case_insensitively(session: AsyncSession, use
         async with session.begin_nested():
             session.add(Entity(user_id=user.id, type=EntityType.PERSON, name="ada lovelace"))
             await session.flush()
+
+
+async def test_enum_check_constraints_match_the_enums(session: AsyncSession) -> None:
+    """Autogenerate doesn't compare CHECK constraints, so a new enum value needs a hand-written
+    migration (ADR 0005). This catches a forgotten one."""
+    import re
+
+    from sqlalchemy import Enum as SAEnum
+
+    rows = await session.execute(
+        text("SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE contype = 'c'")
+    )
+    constraints = {name: definition for name, definition in rows}
+    checked = 0
+    for table in Base.metadata.tables.values():
+        for column in table.columns:
+            if isinstance(column.type, SAEnum) and not column.type.native_enum:
+                name = f"ck_{table.name}_{column.type.name}"
+                assert name in constraints, f"missing CHECK constraint {name}"
+                allowed = set(re.findall(r"'([^']*)'::", constraints[name]))
+                assert allowed == set(column.type.enums), f"{name} out of date with the enum"
+                checked += 1
+    assert checked >= 15

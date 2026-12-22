@@ -32,7 +32,7 @@ from brainos.storage import LocalBlobStore
 router = APIRouter(tags=["capture"])
 
 Enqueue = Callable[[uuid.UUID], Awaitable[None]]
-CaptureKind = Literal["manual", "telegram"]
+CaptureKind = Literal["manual", "telegram", "mcp"]
 MAX_TEXT_CHARS = 200_000
 STUCK_AFTER = timedelta(minutes=10)
 _ONLY_URL = re.compile(r"^\s*(https?://\S+)\s*$")

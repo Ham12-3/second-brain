@@ -154,6 +154,20 @@ async def test_notes_by_bucket_ref_and_search(
     assert (await c.get("/notes?bucket=unsorted", headers=AUTH)).json() == []
 
 
+async def test_search_returns_passages_grouped_by_note(
+    harness: Harness, session: AsyncSession, user: User, write_deps: WriteDeps
+) -> None:
+    world = await build_world(session, user, write_deps)
+    c = harness.client
+    found = (await c.get("/search?q=figma", headers=AUTH)).json()
+    assert found[0]["note_id"] == str(world.kestrel_call.id)
+    assert found[0]["para_bucket"] == "project"
+    assert any("Figma" in p["text"] for p in found[0]["passages"])
+    assert (await c.get("/search?q=nothing+like+this+zzqx", headers=AUTH)).json() == []
+    assert (await c.get("/search?q=", headers=AUTH)).status_code == 422
+    assert (await c.get("/search?q=figma")).status_code == 401
+
+
 async def test_note_detail_lists_entities_and_edit_queues_reindex(
     harness: Harness, session: AsyncSession, user: User, write_deps: WriteDeps
 ) -> None:

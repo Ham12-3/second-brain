@@ -169,6 +169,58 @@ async def _own_note(session: AsyncSession, user_id: uuid.UUID, note_id: uuid.UUI
     return note
 
 
+class Passage(BaseModel):
+    context: str  # the heading path the passage sits under
+    text: str
+
+
+class SearchResult(BaseModel):
+    note_id: uuid.UUID
+    title: str
+    date: datetime
+    para_bucket: ParaBucket | None
+    passages: list[Passage]
+
+
+@router.get("/search", response_model=list[SearchResult])
+async def search(
+    request: Request,
+    user: CurrentUser,
+    q: Annotated[str, Query(min_length=1, max_length=500)],
+    limit: Annotated[int, Query(ge=1, le=20)] = 8,
+) -> list[SearchResult]:
+    """Hybrid search returning the matching passages, grouped by note in rank order (what
+    the agent's search_memory sees; used by the BrainOS MCP server)."""
+    settings: Settings = request.app.state.settings
+    async with _sessionmaker(request)() as session:
+        hits = await hybrid_search(
+            session,
+            user.id,
+            q,
+            get_embedder(settings),
+            limit=limit,
+            config=SearchConfig.from_settings(settings),
+        )
+        rows = await session.execute(
+            select(Note.id, Note.para_bucket).where(Note.id.in_({h.note_id for h in hits}))
+        )
+        buckets = {note_id: bucket for note_id, bucket in rows}
+    grouped: dict[uuid.UUID, SearchResult] = {}
+    for hit in hits:
+        result = grouped.setdefault(
+            hit.note_id,
+            SearchResult(
+                note_id=hit.note_id,
+                title=hit.note_title,
+                date=hit.note_date,
+                para_bucket=buckets.get(hit.note_id),
+                passages=[],
+            ),
+        )
+        result.passages.append(Passage(context=hit.context, text=hit.content))
+    return list(grouped.values())
+
+
 @router.get("/notes/{note_id}", response_model=NoteDetail)
 async def get_note(note_id: uuid.UUID, request: Request, user: CurrentUser) -> NoteDetail:
     async with _sessionmaker(request)() as session:

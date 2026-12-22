@@ -37,6 +37,9 @@ eval: ## Retrieval evals (free). Add answers=1 to run the agent + judge (costs m
 bot: ## Run the Telegram bot (long polling)
 	uv run brainos-bot
 
+mcp: ## Run the BrainOS MCP server on stdio (normally Claude Desktop/Code start it)
+	uv run brainos-mcp
+
 web: ## Run the web app on :3000
 	cd $(WEB) && pnpm dev
 

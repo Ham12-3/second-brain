@@ -1,0 +1,21 @@
+[project]
+name = "brainos-mcp"
+version = "0.1.0"
+description = "BrainOS as an MCP server (stdio), for Claude Desktop and Claude Code; a thin client of the BrainOS API"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "mcp>=2.4",
+  "httpx>=0.28",
+  "pydantic-settings>=2.16",
+]
+
+[project.scripts]
+brainos-mcp = "brainos_mcp.server:main"
+
+[build-system]
+requires = ["uv_build>=0.13,<0.15"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "brainos_mcp"
+module-root = ""
