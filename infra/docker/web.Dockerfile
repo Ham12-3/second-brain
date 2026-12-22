@@ -10,6 +10,8 @@ RUN pnpm install --frozen-lockfile
 
 FROM deps AS build
 COPY apps/web ./
+# public/ is empty, so git doesn't keep it; the runtime stage copies it.
+RUN mkdir -p public
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN pnpm build
 

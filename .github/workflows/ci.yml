@@ -37,7 +37,7 @@ jobs:
       # CI makes no paid API calls: no model or embedding keys are set here.
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v10
+      - uses: astral-sh/setup-uv@v10.4.2 # no floating v10 tag
         with:
           enable-cache: true
       - run: uv sync --locked

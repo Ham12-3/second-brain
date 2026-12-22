@@ -147,7 +147,8 @@ infra/docker/         production images (app: API/worker/bot; web); infra/deploy
   from async code.
 - The ingest worker runs with concurrency 1 so wikilinks between notes processed together
   resolve.
-- Web: `PageProps<...>` route types only exist after `next build`; type params directly.
+- Web: route types (`PageProps`, `LayoutProps`) come from `next typegen`, which `pnpm typecheck`
+  runs first; a fresh checkout has none until then.
 - Port 8000 may be taken by another local project; run the API elsewhere and set
   `BRAINOS_API_URL` for the web app and bot.
 - Bot tests live in `apps/bot/tests` without `__init__.py` (both test dirs can't be packages
